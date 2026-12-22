@@ -30,7 +30,7 @@ from .capture_bridge import (
     spawn_standby_background,
     stop_capture_bridge,
 )
-from .config import AppConfig, AppPaths, load_config, save_config
+from .config import GOLIVE_COMPAT_VERSION, AppConfig, AppPaths, load_config, save_config
 from .desktop_integration import install_desktop_shortcut, remove_desktop_shortcut
 from .display_capture_shm import (
     download_and_install_winex11,
@@ -40,11 +40,14 @@ from .display_capture_shm import (
     stop_display_daemon,
 )
 from .installer import (
+    apply_golive_version_pin,
     detect_installed_version,
     download_official_installer,
     fetch_latest_release,
     find_studio_executable,
+    get_golive_compatible_release,
     read_installed_meta,
+    release_golive_version_pin,
     run_silent_install,
 )
 from .launcher import inspect_app_debug_summary, start_studio_process
@@ -603,8 +606,15 @@ def launch_gui(argv: list[str] | None = None) -> int:
             pfx_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             pfx_actions.set_margin_top(8)
 
-            btn_install_off = Gtk.Button(label="Download & Silent Install")
-            btn_install_off.add_css_class("suggested-action")
+            btn_install_compat = Gtk.Button(label=f"Install Go LIVE Build (v{GOLIVE_COMPAT_VERSION})")
+            btn_install_compat.add_css_class("suggested-action")
+            btn_install_compat.set_tooltip_text(
+                f"Downloads & pins official unmodified TikTok LIVE Studio v{GOLIVE_COMPAT_VERSION}, "
+                "preventing the >= 1.41.2 metasecml.dll crash when clicking Go LIVE"
+            )
+            btn_install_compat.connect("clicked", self._on_install_compat_clicked)
+
+            btn_install_off = Gtk.Button(label="Install Latest CDN")
             btn_install_off.connect("clicked", self._on_install_latest_clicked)
 
             btn_install_exe = Gtk.Button(label="Install Local .exe…")
@@ -617,13 +627,24 @@ def launch_gui(argv: list[str] | None = None) -> int:
             btn_reset_pfx.add_css_class("destructive-action")
             btn_reset_pfx.connect("clicked", self._on_reset_prefix)
 
-            for b in (btn_install_off, btn_install_exe, btn_winecfg, btn_reset_pfx):
+            for b in (btn_install_compat, btn_install_off, btn_install_exe, btn_winecfg, btn_reset_pfx):
                 pfx_actions.append(b)
             pfx_group.add(pfx_actions)
             page.add(pfx_group)
 
             # Preferences toggles
             cfg_group = Adw.PreferencesGroup(title="Compatibility Options")
+            self.sw_pin_golive = Adw.SwitchRow(
+                title=f"Pin Go LIVE-Compatible Build (v{GOLIVE_COMPAT_VERSION})",
+                subtitle=(
+                    f"Keeps official unmodified v{GOLIVE_COMPAT_VERSION} and blocks silent auto-upgrade to >= 1.41.2 "
+                    "(fixes crash ~1-2s after clicking Go LIVE in metasecml.dll)"
+                ),
+            )
+            self.sw_pin_golive.set_active(self.cfg.pin_golive_compatible_version)
+            self.sw_pin_golive.connect("notify::active", self._on_cfg_toggle("pin_golive_compatible_version"))
+            cfg_group.add(self.sw_pin_golive)
+
             self.sw_auto_update = Adw.SwitchRow(
                 title="Check for TikTok Updates Before Launch",
                 subtitle="Silently updates when TikTok's CDN offers a newer version (avoids broken in-app updater)",
@@ -1025,9 +1046,16 @@ def launch_gui(argv: list[str] | None = None) -> int:
             def _handler(row: Any, _pspec: Any) -> None:
                 if self._updating_widgets:
                     return
-                setattr(self.cfg, attr, bool(row.get_active()))
+                active = bool(row.get_active())
+                setattr(self.cfg, attr, active)
                 if attr == "software_gl":
-                    self.chk_software_gl.set_active(bool(row.get_active()))
+                    self.chk_software_gl.set_active(active)
+                elif attr == "pin_golive_compatible_version":
+                    prefix = self.cfg.effective_prefix(self.paths)
+                    if active:
+                        apply_golive_version_pin(prefix, GOLIVE_COMPAT_VERSION)
+                    else:
+                        release_golive_version_pin(prefix)
                 save_config(self.paths, self.cfg)
 
             return _handler
@@ -1137,6 +1165,24 @@ def launch_gui(argv: list[str] | None = None) -> int:
                 on_done=lambda target: self.show_toast(
                     f"Installed patched mmdevapi.dll -> {target.name}. Restart TikTok LIVE Studio to detect audio."
                 ),
+                switch_to_logs=True,
+            )
+
+        def _on_install_compat_clicked(self, _btn: Any) -> None:
+            def _do_install() -> str:
+                rel = get_golive_compatible_release()
+                print(f"Downloading official Go LIVE-compatible release: v{rel.version} (md5={rel.md5})")
+                installer = download_official_installer(self.paths, rel)
+                exe = run_silent_install(self.paths, self.cfg, installer, version=rel.version)
+                apply_golive_version_pin(self.cfg.effective_prefix(self.paths), GOLIVE_COMPAT_VERSION)
+                self.cfg.pin_golive_compatible_version = True
+                save_config(self.paths, self.cfg)
+                return f"Installed & pinned Go LIVE-compatible v{rel.version} ({exe})"
+
+            self._run_background(
+                f"Installing Go LIVE-Compatible TikTok LIVE Studio v{GOLIVE_COMPAT_VERSION}",
+                _do_install,
+                on_done=lambda msg: self.show_toast(msg),
                 switch_to_logs=True,
             )
 
@@ -1427,11 +1473,21 @@ def launch_gui(argv: list[str] | None = None) -> int:
 
         def _on_analyze_debug_logs(self, _btn: Any) -> None:
             summary = inspect_app_debug_summary(self.paths, self.cfg)
+            lc = summary.get("latest_crash")
+            crash_line = "none"
+            if isinstance(lc, dict):
+                fault = (
+                    f"{lc.get('fault_module')}+{lc.get('fault_offset')}"
+                    if lc.get("fault_module")
+                    else lc.get("exception_address")
+                )
+                crash_line = f"{lc.get('dump_file')} ({lc.get('exception_code')} at {fault})"
             lines = [
                 f"=== TikTok LIVE Studio App Debug Analysis (v{summary.get('installed_version') or 'unknown'}) ===",
                 f"Internal logs dir : {summary.get('roaming_logs_dir')}",
                 f"Detected cameras  : {summary.get('detected_cameras')}",
                 f"WebGPU adapter    : {summary.get('webgpu_adapter') or 'not logged yet'}",
+                f"Latest crash dump : {crash_line}",
                 "",
             ]
             for f in summary.get("findings", []):  # type: ignore[union-attr]

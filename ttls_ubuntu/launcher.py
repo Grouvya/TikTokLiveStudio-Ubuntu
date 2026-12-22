@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import struct
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -22,7 +23,7 @@ from .capture_bridge import (
     spawn_standby_background,
     stop_capture_bridge,
 )
-from .config import WINEX11_MATCHED_PROTON_TAG, AppConfig, AppPaths
+from .config import GOLIVE_COMPAT_VERSION, WINEX11_MATCHED_PROTON_TAG, AppConfig, AppPaths
 from .display_capture_shm import (
     download_and_install_winex11,
     find_winex11_matched_proton,
@@ -34,11 +35,16 @@ from .display_capture_shm import (
     stop_display_daemon,
 )
 from .installer import (
+    apply_golive_version_pin,
     detect_installed_version,
     download_official_installer,
     fetch_latest_release,
     find_studio_executable,
+    find_version_executable,
+    get_golive_compatible_release,
+    is_golive_broken_version,
     is_newer_version,
+    release_golive_version_pin,
     run_silent_install,
 )
 from .runtime import (
@@ -58,8 +64,33 @@ def ensure_installed_or_updated(
 ) -> Path:
     """Ensure TikTok LIVE Studio is installed and optionally up to date before launch."""
     prefix = cfg.effective_prefix(paths)
-    exe = find_studio_executable(prefix)
     installed_version = detect_installed_version(prefix, paths)
+
+    if cfg.pin_golive_compatible_version:
+        compat_exe = find_version_executable(prefix, GOLIVE_COMPAT_VERSION)
+        if compat_exe is None:
+            if installed_version and is_golive_broken_version(installed_version):
+                print(
+                    f"[golive-fix] Detected TikTok LIVE Studio v{installed_version} which crashes ~1-2s after "
+                    f"Go LIVE in metasecml.dll under Wine. Installing official Go LIVE-compatible v{GOLIVE_COMPAT_VERSION}..."
+                )
+            else:
+                print(
+                    f"[launch] Installing official Go LIVE-compatible TikTok LIVE Studio v{GOLIVE_COMPAT_VERSION}..."
+                )
+            release = get_golive_compatible_release()
+            installer = download_official_installer(paths, release)
+            run_silent_install(paths, cfg, installer, version=release.version)
+            compat_exe = find_version_executable(prefix, GOLIVE_COMPAT_VERSION) or find_studio_executable(prefix)
+            if compat_exe is None:
+                raise RuntimeError(
+                    f"Installer completed, but TikTok LIVE Studio v{GOLIVE_COMPAT_VERSION} was not found in {prefix}."
+                )
+        apply_golive_version_pin(prefix, GOLIVE_COMPAT_VERSION)
+        return compat_exe
+
+    release_golive_version_pin(prefix)
+    exe = find_studio_executable(prefix)
 
     if exe is None:
         print("[launch] TikTok LIVE Studio is not installed yet. Fetching latest official release...")
@@ -243,6 +274,73 @@ def launch_studio(
             teardown_audio_mix(paths)
 
 
+def parse_minidump_fault(dump_path: Path) -> dict[str, object] | None:
+    """Parse a Windows MDMP minidump to extract the exception code and faulting module+offset."""
+    try:
+        data = dump_path.read_bytes()
+    except OSError:
+        return None
+    if len(data) < 32 or data[:4] != b"MDMP":
+        return None
+    try:
+        _sig, _ver, num_streams, stream_dir_rva = struct.unpack_from("<4sIII", data, 0)
+        streams: dict[int, tuple[int, int]] = {}
+        for i in range(num_streams):
+            stype, dsize, rva = struct.unpack_from("<III", data, stream_dir_rva + i * 12)
+            streams[stype] = (dsize, rva)
+        if 6 not in streams:
+            return None
+
+        modules: list[tuple[int, int, str]] = []
+        if 4 in streams:
+            _, mrva = streams[4]
+            count = struct.unpack_from("<I", data, mrva)[0]
+            off = mrva + 4
+            for _ in range(count):
+                base_addr, img_size, _csum, _ts, name_rva = struct.unpack_from("<QIIII", data, off)
+                nlen = struct.unpack_from("<I", data, name_rva)[0]
+                raw_name = data[name_rva + 4 : name_rva + 4 + nlen].decode("utf-16le", errors="replace")
+                short = raw_name.split("\\")[-1]
+                modules.append((base_addr, base_addr + img_size, short))
+                off += 108
+
+        _, erva = streams[6]
+        tid, _align, exc_code, _flags, _rec, exc_addr, _nparams = struct.unpack_from("<IIIIQQI", data, erva)
+        fault_module = ""
+        fault_offset = 0
+        for b, e, name in modules:
+            if b <= exc_addr < e:
+                fault_module = name
+                fault_offset = exc_addr - b
+                break
+        return {
+            "dump_file": dump_path.name,
+            "mtime": dump_path.stat().st_mtime,
+            "thread_id": tid,
+            "exception_code": f"0x{exc_code:08x}",
+            "exception_address": f"0x{exc_addr:x}",
+            "fault_module": fault_module,
+            "fault_offset": f"0x{fault_offset:x}" if fault_module else "",
+        }
+    except (struct.error, IndexError, OSError):
+        return None
+
+
+def inspect_latest_crash_dump(prefix: Path) -> dict[str, object] | None:
+    """Return parsed fault metadata for the newest crash dump inside the Wine prefix, if any."""
+    dump_dir = (
+        prefix / "drive_c" / "users" / "steamuser" / "AppData" / "Roaming" / "TikTok LIVE Studio" / "crash_dump"
+    )
+    if not dump_dir.is_dir():
+        return None
+    dumps = sorted(dump_dir.glob("*.dmp"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for dmp in dumps[:3]:
+        parsed = parse_minidump_fault(dmp)
+        if parsed:
+            return parsed
+    return None
+
+
 def inspect_app_debug_summary(paths: AppPaths, cfg: AppConfig) -> dict[str, object]:
     """Analyze TikTok LIVE Studio internal logs inside the Wine prefix for known compatibility issues."""
     import re
@@ -411,11 +509,83 @@ def inspect_app_debug_summary(paths: AppPaths, cfg: AppConfig) -> dict[str, obje
             }
         )
 
+    latest_crash = inspect_latest_crash_dump(prefix)
+    if latest_crash:
+        fault_mod = str(latest_crash.get("fault_module") or "")
+        fault_off = str(latest_crash.get("fault_offset") or "")
+        exc_code = str(latest_crash.get("exception_code") or "")
+        if fault_mod.lower() == "metasecml.dll" and exc_code.lower() == "0xc0000005":
+            compat_exe = find_version_executable(prefix, GOLIVE_COMPAT_VERSION)
+            if version == GOLIVE_COMPAT_VERSION and compat_exe and cfg.pin_golive_compatible_version:
+                findings.append(
+                    {
+                        "severity": "ok",
+                        "area": "Go LIVE Stability (metasecml.dll)",
+                        "detail": (
+                            f"Previous crash dump ({latest_crash['dump_file']}: {exc_code} in {fault_mod}+{fault_off}) "
+                            f"was from an older >= 1.41.2 session. Pinned Go LIVE-compatible v{GOLIVE_COMPAT_VERSION} is now active."
+                        ),
+                        "fix": "",
+                    }
+                )
+            else:
+                findings.append(
+                    {
+                        "severity": "fail",
+                        "area": "Go LIVE Crash (metasecml.dll)",
+                        "detail": (
+                            f"Latest crash dump ({latest_crash['dump_file']}) hit {exc_code} in {fault_mod}+{fault_off} "
+                            f"(known Wine/Proton regression in TikTok LIVE Studio >= 1.41.2 when starting Go LIVE)."
+                        ),
+                        "fix": (
+                            f"Enable 'Pin Go LIVE-Compatible Build (v{GOLIVE_COMPAT_VERSION})' in Runtime & Settings "
+                            f"or run `tiktok-live-studio-ubuntu install --compat`."
+                        ),
+                    }
+                )
+        else:
+            findings.append(
+                {
+                    "severity": "warn",
+                    "area": "Recent Crash Dump",
+                    "detail": (
+                        f"{latest_crash['dump_file']}: {exc_code} in "
+                        f"{fault_mod + '+' + fault_off if fault_mod else latest_crash['exception_address']}"
+                    ),
+                    "fix": "Inspect the full logs in the Logs folder if crashes recur.",
+                }
+            )
+    elif version and is_golive_broken_version(version) and not cfg.pin_golive_compatible_version:
+        findings.append(
+            {
+                "severity": "warn",
+                "area": "Go LIVE Stability (metasecml.dll)",
+                "detail": (
+                    f"Installed TikTok LIVE Studio v{version} is known to crash ~1-2s after Go LIVE "
+                    f"in metasecml.dll under Wine/Proton."
+                ),
+                "fix": (
+                    f"Enable 'Pin Go LIVE-Compatible Build (v{GOLIVE_COMPAT_VERSION})' or run "
+                    f"`tiktok-live-studio-ubuntu install --compat`."
+                ),
+            }
+        )
+    elif version == GOLIVE_COMPAT_VERSION:
+        findings.append(
+            {
+                "severity": "ok",
+                "area": "Go LIVE Stability (metasecml.dll)",
+                "detail": f"Official Go LIVE-compatible TikTok LIVE Studio v{GOLIVE_COMPAT_VERSION} is installed and pinned.",
+                "fix": "",
+            }
+        )
+
     return {
         "installed_version": version,
         "roaming_logs_dir": str(roaming_logs),
         "roaming_logs_exist": roaming_logs.is_dir(),
         "detected_cameras": detected_cameras,
         "webgpu_adapter": webgpu_info,
+        "latest_crash": latest_crash,
         "findings": findings,
     }

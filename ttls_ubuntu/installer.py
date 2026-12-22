@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
+import stat
 import subprocess
 import urllib.request
 from dataclasses import asdict, dataclass
@@ -11,7 +14,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .config import TIKTOK_SETTINGS_URL, AppConfig, AppPaths
+from .config import (
+    GOLIVE_COMPAT_MD5,
+    GOLIVE_COMPAT_URL,
+    GOLIVE_COMPAT_VERSION,
+    TIKTOK_SETTINGS_URL,
+    AppConfig,
+    AppPaths,
+)
 from .runtime import build_proton_env, discover_umu_run, download_file_resumable, select_proton
 
 EXECUTABLE_NAMES = (
@@ -62,6 +72,127 @@ def fetch_latest_release(timeout: float = 15.0) -> ReleaseInfo:
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     return parse_settings_release(data)
+
+
+def get_golive_compatible_release() -> ReleaseInfo:
+    """Return metadata for the latest official unmodified TikTok LIVE Studio release verified for Go LIVE."""
+    return ReleaseInfo(
+        version=GOLIVE_COMPAT_VERSION,
+        url=GOLIVE_COMPAT_URL,
+        md5=GOLIVE_COMPAT_MD5,
+        pack_size=818,
+        release_name=f"TikTok LIVE Studio {GOLIVE_COMPAT_VERSION} (Go LIVE Compatible)",
+    )
+
+
+def is_golive_broken_version(version: str) -> bool:
+    """Return True if a version is known to hit the >= 1.41.2 metasecml.dll Go LIVE crash on Wine."""
+    parsed = parse_version(version)
+    if not parsed:
+        return False
+    return parsed >= (1, 41, 0)
+
+
+def find_studio_install_root(prefix: Path) -> Path:
+    """Return the primary TikTok LIVE Studio installation root inside the Wine prefix."""
+    drive_c = prefix / "drive_c"
+    for root in (
+        drive_c / "Program Files" / "TikTok LIVE Studio",
+        drive_c / "Program Files (x86)" / "TikTok LIVE Studio",
+        drive_c / "users" / "steamuser" / "AppData" / "Local" / "Programs" / "TikTok LIVE Studio",
+    ):
+        if root.is_dir():
+            return root
+    return drive_c / "Program Files" / "TikTok LIVE Studio"
+
+
+def find_version_executable(prefix: Path, version: str) -> Path | None:
+    """Locate the direct TikTok LIVE Studio.exe for a specific installed version folder (e.g. 1.40.2)."""
+    drive_c = prefix / "drive_c"
+    for root in (
+        drive_c / "Program Files" / "TikTok LIVE Studio",
+        drive_c / "Program Files (x86)" / "TikTok LIVE Studio",
+        drive_c / "users" / "steamuser" / "AppData" / "Local" / "Programs" / "TikTok LIVE Studio",
+    ):
+        candidate = root / version / "TikTok LIVE Studio.exe"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _updater_cache_path(prefix: Path) -> Path:
+    return prefix / "drive_c" / "users" / "steamuser" / "AppData" / "Local" / "app_shell_cache_8311"
+
+
+def apply_golive_version_pin(prefix: Path, version: str = GOLIVE_COMPAT_VERSION) -> dict[str, Any]:
+    """Pin launcher_config.json to `version` and guard AppData/Local/app_shell_cache_8311 against silent auto-upgrade."""
+    root = find_studio_install_root(prefix)
+    cfg_file = root / "launcher_config.json"
+    pinned_cfg = {
+        "app_name": "TikTok LIVE Studio",
+        "cur_path": version,
+        "installer_path": "",
+        "mid_path": "",
+        "need_update": False,
+        "new_mid_path": "",
+        "new_path": "",
+    }
+    if root.is_dir():
+        if cfg_file.exists():
+            try:
+                cfg_file.chmod(0o644)
+            except OSError:
+                pass
+        cfg_file.write_text(json.dumps(pinned_cfg, separators=(",", ":")), encoding="utf-8")
+        try:
+            cfg_file.chmod(0o444)
+        except OSError:
+            pass
+
+    # Replace the background updater download folder with a read-only file marker so TikTok's
+    # silent Electron updater cannot download and overwrite v1.40.2 with a crashing >= 1.41.2 build.
+    cache_path = _updater_cache_path(prefix)
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    if cache_path.is_dir():
+        shutil.rmtree(cache_path, ignore_errors=True)
+    if cache_path.exists():
+        try:
+            cache_path.chmod(0o644)
+        except OSError:
+            pass
+    cache_path.write_text(
+        f"Pinned to Go LIVE-compatible TikTok LIVE Studio v{version} by tiktok-live-studio-ubuntu.\n"
+        "Disable 'Pin Go LIVE-Compatible Build' in Runtime & Settings to re-enable in-app updates.\n",
+        encoding="utf-8",
+    )
+    try:
+        cache_path.chmod(0o444)
+    except OSError:
+        pass
+    return {
+        "version": version,
+        "launcher_config": str(cfg_file),
+        "updater_guard": str(cache_path),
+    }
+
+
+def release_golive_version_pin(prefix: Path) -> None:
+    """Restore writable launcher_config.json and remove the in-app updater guard."""
+    root = find_studio_install_root(prefix)
+    cfg_file = root / "launcher_config.json"
+    if cfg_file.is_file():
+        try:
+            cfg_file.chmod(0o644)
+        except OSError:
+            pass
+
+    cache_path = _updater_cache_path(prefix)
+    if cache_path.is_file():
+        try:
+            cache_path.chmod(0o644)
+            cache_path.unlink()
+        except OSError:
+            pass
 
 
 def md5_file(path: Path) -> str:
@@ -214,6 +345,9 @@ def run_silent_install(
     prefix = cfg.effective_prefix(paths)
     paths.ensure_dirs()
 
+    # Ensure launcher_config.json is writable before running an official installer
+    release_golive_version_pin(prefix)
+
     print(f"[install] Running silent installer inside {prefix} using {proton.name}...")
     # NSIS / Electron-builder silent flag '/S' bypasses the black-screen installer GUI under Proton.
     cmd = [str(umu), str(installer_exe), "/S"]
@@ -221,6 +355,6 @@ def run_silent_install(
     if proc.returncode != 0:
         raise RuntimeError(f"Silent installer exited with status {proc.returncode}")
 
-    exe = find_studio_executable(prefix)
+    exe = find_version_executable(prefix, version) or find_studio_executable(prefix)
     write_installed_meta(paths, version=version, installer_path=installer_exe, exe_path=exe)
     return exe

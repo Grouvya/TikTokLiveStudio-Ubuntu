@@ -50,6 +50,16 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.1.0" date="2026-12-22">
+      <description>
+        <p>Fixes the Go LIVE crash (~1-2 seconds after starting a broadcast) caused by an upstream metasecml.dll regression in TikTok LIVE Studio 1.41.2+ under Wine/Proton.</p>
+        <ul>
+          <li>Automatically installs and pins official unmodified TikTok LIVE Studio v1.40.2 (the latest Go LIVE-verified build) and guards against silent auto-upgrade back to crashing >= 1.41.2 builds</li>
+          <li>Adds a built-in Windows minidump (.dmp) crash analyzer to the debug CLI and Control Center Logs tab</li>
+          <li>Adds a Runtime &amp; Settings toggle and CLI --compat flag to manage the Go LIVE compatibility pin</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-22">
       <description>
         <p>Initial Ubuntu 24.04/26.04 LTS release with GTK 4 + Libadwaita Control Center, automatic DLL setup, PipeWire audio, and native Wayland Display Capture.</p>

@@ -25,6 +25,17 @@ WINEX11_PREBUILT_URL = (
 WINEX11_MATCHED_PROTON_TAG = "GE-Proton11-11"
 MIN_PROTON_MAJOR = 11  # Wine >= 10.15 required for IPHLPAPI.SetPerTcp6ConnectionEStats
 
+# TikTok LIVE Studio >= 1.41.2 updated metasecml.dll (MSFrameSign), which currently hits an
+# unhandled NULL dereference (0xC0000005) ~1-2s after clicking Go LIVE under Wine/Proton
+# (tracked upstream: https://github.com/Helminth117/tiktok-live-studio-linux/issues/1).
+# Official unmodified v1.40.2 is the newest release whose metasecml.dll runs cleanly on Go LIVE.
+GOLIVE_COMPAT_VERSION = "1.40.2"
+GOLIVE_COMPAT_URL = (
+    "https://www.tiktok.com/tos-live-studio/releases/952958654/1.40.2/win32-x64/"
+    "tiktok_live_studio-1.40.2-x64.exe"
+)
+GOLIVE_COMPAT_MD5 = "5b79fc2ce5f35a93025937b2859bb959"
+
 
 @dataclass
 class AppPaths:
@@ -137,6 +148,7 @@ class AppConfig:
     proton_path: str = ""
     umu_run_path: str = ""
     auto_update: bool = True
+    pin_golive_compatible_version: bool = True  # Pin official v1.40.2 to avoid >=1.41.2 metasecml.dll Go LIVE crash
     auto_install_mmdevapi: bool = True
     auto_install_winex11: bool = True
     auto_standby_camera: bool = False

@@ -10,17 +10,20 @@ from typing import Any
 from . import __app_name__
 from .audio_bridge import download_and_install_mmdevapi, sync_mmdevapi_override
 from .capture_bridge import find_virtual_camera_device
-from .config import WINEX11_MATCHED_PROTON_TAG, AppConfig, AppPaths, save_config
+from .config import GOLIVE_COMPAT_VERSION, WINEX11_MATCHED_PROTON_TAG, AppConfig, AppPaths, save_config
 from .display_capture_shm import (
     download_and_install_winex11,
     find_winex11_matched_proton,
     prepare_patched_proton,
 )
 from .installer import (
+    apply_golive_version_pin,
     detect_installed_version,
     download_official_installer,
     fetch_latest_release,
     find_studio_executable,
+    find_version_executable,
+    get_golive_compatible_release,
     is_newer_version,
     run_silent_install,
 )
@@ -128,21 +131,37 @@ def run_full_auto_setup(
             print(f"      Installed GE-Proton -> {proton}")
     summary["proton"] = str(proton) if proton else ""
 
-    # 4. Ensure TikTok LIVE Studio is installed & up to date
+    # 4. Ensure TikTok LIVE Studio is installed (prefer Go LIVE-compatible v1.40.2 when pinned)
     prefix = cfg.effective_prefix(paths)
-    exe = find_studio_executable(prefix)
+    exe = (
+        find_version_executable(prefix, GOLIVE_COMPAT_VERSION)
+        if cfg.pin_golive_compatible_version
+        else find_studio_executable(prefix)
+    )
     cur_ver = detect_installed_version(prefix, paths)
     if skip_install:
-        print(f"[4/5] Skipping TikTok LIVE Studio install (--skip-install). Current: {cur_ver or 'none'}")
+        print(f"[4/6] Skipping TikTok LIVE Studio install (--skip-install). Current: {cur_ver or 'none'}")
+    elif cfg.pin_golive_compatible_version:
+        if exe is None:
+            print(
+                f"[4/6] Downloading & silently installing Go LIVE-compatible official TikTok LIVE Studio v{GOLIVE_COMPAT_VERSION}..."
+            )
+            release = get_golive_compatible_release()
+            installer = download_official_installer(paths, release)
+            exe = run_silent_install(paths, cfg, installer, version=release.version)
+        else:
+            print(f"[4/6] Go LIVE-compatible TikTok LIVE Studio v{GOLIVE_COMPAT_VERSION} ready: {exe}")
+        apply_golive_version_pin(prefix, GOLIVE_COMPAT_VERSION)
+        cur_ver = GOLIVE_COMPAT_VERSION
     elif exe is None:
-        print("[4/5] Downloading & silently installing official TikTok LIVE Studio...")
+        print("[4/6] Downloading & silently installing official TikTok LIVE Studio...")
         release = fetch_latest_release()
         installer = download_official_installer(paths, release)
         exe = run_silent_install(paths, cfg, installer, version=release.version)
         cur_ver = detect_installed_version(prefix, paths) or release.version
         print(f"      Installed TikTok LIVE Studio v{cur_ver} -> {exe}")
     else:
-        print(f"[4/5] TikTok LIVE Studio already installed (v{cur_ver or 'unknown'}): {exe}")
+        print(f"[4/6] TikTok LIVE Studio already installed (v{cur_ver or 'unknown'}): {exe}")
         try:
             release = fetch_latest_release(timeout=8.0)
             if cur_ver and is_newer_version(release.version, cur_ver):

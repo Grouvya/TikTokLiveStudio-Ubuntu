@@ -387,17 +387,46 @@ def run_doctor(paths: AppPaths, cfg: AppConfig) -> SystemReport:
         )
 
     # 9. TikTok LIVE Studio installation status
-    from .installer import find_studio_executable
+    from .config import GOLIVE_COMPAT_VERSION
+    from .installer import (
+        detect_installed_version,
+        find_studio_executable,
+        find_version_executable,
+        is_golive_broken_version,
+    )
 
-    exe = find_studio_executable(prefix)
+    compat_exe = find_version_executable(prefix, GOLIVE_COMPAT_VERSION)
+    exe = compat_exe if (cfg.pin_golive_compatible_version and compat_exe) else find_studio_executable(prefix)
+    installed_ver = detect_installed_version(prefix, paths)
     if exe:
-        checks.append(
-            CheckResult(
-                name="TikTok LIVE Studio App",
-                status="ok",
-                summary=f"Installed at {exe}",
+        if cfg.pin_golive_compatible_version and compat_exe:
+            checks.append(
+                CheckResult(
+                    name="TikTok LIVE Studio App",
+                    status="ok",
+                    summary=f"v{GOLIVE_COMPAT_VERSION} (Go LIVE-compatible, pinned) at {compat_exe}",
+                )
             )
-        )
+        elif installed_ver and is_golive_broken_version(installed_ver):
+            checks.append(
+                CheckResult(
+                    name="TikTok LIVE Studio App",
+                    status="warn",
+                    summary=f"v{installed_ver} installed (known metasecml.dll crash ~1-2s after Go LIVE under Wine)",
+                    hint=(
+                        f"Click Launch (with Go LIVE pin enabled) or run `tiktok-live-studio-ubuntu install --compat` "
+                        f"to switch to official Go LIVE-compatible v{GOLIVE_COMPAT_VERSION}."
+                    ),
+                )
+            )
+        else:
+            checks.append(
+                CheckResult(
+                    name="TikTok LIVE Studio App",
+                    status="ok",
+                    summary=f"Installed (v{installed_ver or 'unknown'}) at {exe}",
+                )
+            )
     else:
         checks.append(
             CheckResult(

@@ -31,7 +31,7 @@ from .capture_bridge import (
     spawn_standby_background,
     stop_capture_bridge,
 )
-from .config import AppConfig, AppPaths, load_config, save_config
+from .config import GOLIVE_COMPAT_VERSION, AppConfig, AppPaths, load_config, save_config
 from .desktop_integration import (
     desktop_shortcut_status,
     install_desktop_shortcut,
@@ -46,12 +46,15 @@ from .display_capture_shm import (
     stop_display_daemon,
 )
 from .installer import (
+    apply_golive_version_pin,
     detect_installed_version,
     download_official_installer,
     fetch_latest_release,
     find_studio_executable,
+    get_golive_compatible_release,
     is_newer_version,
     read_installed_meta,
+    release_golive_version_pin,
     run_silent_install,
 )
 from .launcher import inspect_app_debug_summary, launch_studio
@@ -84,6 +87,15 @@ def cmd_debug(args: argparse.Namespace, paths: AppPaths, cfg: AppConfig) -> int:
     print(f"Cameras seen  : {summary.get('detected_cameras') or 'none'}")
     if summary.get("webgpu_adapter"):
         print(f"WebGPU        : {summary.get('webgpu_adapter')}")
+    if summary.get("latest_crash"):
+        lc = summary["latest_crash"]
+        if isinstance(lc, dict):
+            fault = (
+                f"{lc.get('fault_module')}+{lc.get('fault_offset')}"
+                if lc.get("fault_module")
+                else lc.get("exception_address")
+            )
+            print(f"Latest crash  : {lc.get('dump_file')} ({lc.get('exception_code')} at {fault})")
     print("-" * 74)
     has_fail = False
     for finding in summary.get("findings", []):  # type: ignore[union-attr]
@@ -138,12 +150,23 @@ def cmd_setup(args: argparse.Namespace, paths: AppPaths, cfg: AppConfig) -> int:
 
 
 def cmd_install(args: argparse.Namespace, paths: AppPaths, cfg: AppConfig) -> int:
+    use_compat = bool(getattr(args, "compat", False)) or (
+        not args.exe and not getattr(args, "latest", False) and cfg.pin_golive_compatible_version
+    )
     if args.exe:
         installer = Path(args.exe).expanduser().resolve()
         if not installer.is_file():
             print(f"Error: Installer not found: {installer}", file=sys.stderr)
             return 1
         version = args.version or "local-exe"
+    elif use_compat:
+        release = get_golive_compatible_release()
+        print(f"Official Go LIVE-compatible release: v{release.version} (md5={release.md5})")
+        if args.dry_run:
+            _print_json(release.to_dict())
+            return 0
+        installer = download_official_installer(paths, release)
+        version = release.version
     else:
         release = fetch_latest_release()
         print(f"Latest official Windows release: v{release.version} (md5={release.md5})")
@@ -154,6 +177,14 @@ def cmd_install(args: argparse.Namespace, paths: AppPaths, cfg: AppConfig) -> in
         version = release.version
 
     exe = run_silent_install(paths, cfg, installer, version=version)
+    prefix = cfg.effective_prefix(paths)
+    if use_compat:
+        apply_golive_version_pin(prefix, GOLIVE_COMPAT_VERSION)
+        if not cfg.pin_golive_compatible_version:
+            cfg.pin_golive_compatible_version = True
+            save_config(paths, cfg)
+    elif getattr(args, "latest", False):
+        release_golive_version_pin(prefix)
     print(f"Installed successfully: {exe or '(check prefix drive_c)'}")
     return 0
 
@@ -161,6 +192,15 @@ def cmd_install(args: argparse.Namespace, paths: AppPaths, cfg: AppConfig) -> in
 def cmd_update(args: argparse.Namespace, paths: AppPaths, cfg: AppConfig) -> int:
     prefix = cfg.effective_prefix(paths)
     current = detect_installed_version(prefix, paths) or "none"
+    if cfg.pin_golive_compatible_version and not args.force:
+        print(
+            f"Go LIVE compatibility pin is active (pinned to official v{GOLIVE_COMPAT_VERSION}; installed: {current})."
+        )
+        print(
+            "TikTok LIVE Studio >= 1.41.2 hits an upstream metasecml.dll crash on Go LIVE under Wine.\n"
+            "Run `tiktok-live-studio-ubuntu install --compat` to install/re-pin v1.40.2, or pass `--force` to override."
+        )
+        return 0
     release = fetch_latest_release()
     print(f"Installed version: {current}")
     print(f"Upstream version : {release.version}")
@@ -547,7 +587,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_inst = sub.add_parser("install", help="Download and silently install TikTok LIVE Studio")
     p_inst.add_argument("--exe", help="Use an already downloaded Windows installer .exe")
     p_inst.add_argument("--version", help="Version label when installing from --exe")
-    p_inst.add_argument("--dry-run", action="store_true", help="Query latest official release metadata without downloading")
+    p_inst.add_argument(
+        "--compat",
+        action="store_true",
+        help=f"Install & pin official Go LIVE-compatible v{GOLIVE_COMPAT_VERSION} (avoids >= 1.41.2 metasecml.dll crash)",
+    )
+    p_inst.add_argument(
+        "--latest",
+        action="store_true",
+        help="Install latest CDN build instead of the pinned Go LIVE-compatible release",
+    )
+    p_inst.add_argument("--dry-run", action="store_true", help="Query release metadata without downloading")
     p_inst.set_defaults(func=cmd_install)
 
     # update

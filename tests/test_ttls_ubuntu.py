@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,13 +38,19 @@ from ttls_ubuntu.display_capture_shm import (
     validate_patched_winex11_so,
 )
 from ttls_ubuntu.installer import (
+    apply_golive_version_pin,
     detect_installed_version,
     find_studio_executable,
+    find_version_executable,
+    get_golive_compatible_release,
+    is_golive_broken_version,
     is_newer_version,
     md5_file,
     parse_settings_release,
     parse_version,
+    release_golive_version_pin,
 )
+from ttls_ubuntu.launcher import parse_minidump_fault
 from ttls_ubuntu.runtime import (
     build_proton_env,
     discover_proton_installations,
@@ -266,6 +273,8 @@ class TestBridgesAndProbe(unittest.TestCase):
             ["debug", "--json"],
             ["setup", "--skip-install"],
             ["install", "--dry-run"],
+            ["install", "--compat", "--dry-run"],
+            ["install", "--latest", "--dry-run"],
             ["launch", "--with-capture", "--software-gl"],
             ["capture", "start", "--portrait", "--fps", "60"],
             ["capture", "switch"],
@@ -375,6 +384,71 @@ class TestBridgesAndProbe(unittest.TestCase):
             overlay = prepare_patched_proton(paths, src_proton, good_so)
             self.assertEqual(src_so.read_bytes(), b"ORIG_WINEX11")
             self.assertEqual((overlay / "files/lib/wine/x86_64-unix/winex11.so").read_bytes(), bytes(elf))
+
+    def test_golive_compat_pin_and_minidump_parser(self) -> None:
+        rel = get_golive_compatible_release()
+        self.assertEqual(rel.version, "1.40.2")
+        self.assertEqual(len(rel.md5), 32)
+        self.assertFalse(is_golive_broken_version("1.40.2"))
+        self.assertTrue(is_golive_broken_version("1.41.2"))
+        self.assertTrue(is_golive_broken_version("1.42.4"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / "prefix"
+            root = prefix / "drive_c" / "Program Files" / "TikTok LIVE Studio"
+            exe_140 = root / "1.40.2" / "TikTok LIVE Studio.exe"
+            exe_140.parent.mkdir(parents=True)
+            exe_140.write_bytes(b"MZ")
+            self.assertEqual(find_version_executable(prefix, "1.40.2"), exe_140)
+
+            # Create an existing updater cache directory to confirm pin replaces it with a read-only guard file
+            cache_dir = prefix / "drive_c" / "users" / "steamuser" / "AppData" / "Local" / "app_shell_cache_8311"
+            cache_dir.mkdir(parents=True)
+            (cache_dir / "pending.exe").write_bytes(b"stale")
+
+            info = apply_golive_version_pin(prefix, "1.40.2")
+            cfg_file = Path(info["launcher_config"])
+            guard_file = Path(info["updater_guard"])
+            self.assertTrue(cfg_file.is_file())
+            self.assertEqual(json.loads(cfg_file.read_text(encoding="utf-8"))["cur_path"], "1.40.2")
+            self.assertEqual(stat.S_IMODE(cfg_file.stat().st_mode), 0o444)
+            self.assertTrue(guard_file.is_file())
+            self.assertFalse(guard_file.is_dir())
+            self.assertEqual(stat.S_IMODE(guard_file.stat().st_mode), 0o444)
+
+            release_golive_version_pin(prefix)
+            self.assertEqual(stat.S_IMODE(cfg_file.stat().st_mode), 0o644)
+            self.assertFalse(guard_file.exists())
+
+            # Build a minimal valid MDMP minidump with ModuleListStream (4) and ExceptionStream (6)
+            mod_name_utf16 = "C:\\Program Files\\TikTok LIVE Studio\\1.42.4\\metasecml.dll".encode("utf-16-le")
+            # Layout: header(32) + stream_dir(24) + mod_name_str(4+len) + mod_list(4+108) + exc_stream(168)
+            sdir_rva = 32
+            name_rva = sdir_rva + 24
+            mod_rva = name_rva + 4 + len(mod_name_utf16)
+            exc_rva = mod_rva + 4 + 108
+
+            buf = bytearray()
+            buf += struct.pack("<4sIIIIIIQ", b"MDMP", 0xA793, 2, sdir_rva, 0, 0, 0, 0)[:32]
+            buf += struct.pack("<III", 4, 4 + 108, mod_rva)
+            buf += struct.pack("<III", 6, 168, exc_rva)
+            buf += struct.pack("<I", len(mod_name_utf16)) + mod_name_utf16
+            # ModuleList: count=1, base=0x6fffe84b0000, size=0x1441000, csum=0, ts=0, name_rva
+            buf += struct.pack("<I", 1)
+            mod_entry = struct.pack("<QIIII", 0x6FFFE84B0000, 0x1441000, 0, 0, name_rva)
+            buf += mod_entry + b"\x00" * (108 - len(mod_entry))
+            # ExceptionStream: tid=388, align=0, code=0xc0000005, flags=0, rec=0, addr=base+0x3781ff, nparams=2
+            exc_entry = struct.pack("<IIIIQQI", 388, 0, 0xC0000005, 0, 0, 0x6FFFE84B0000 + 0x3781FF, 2)
+            buf += exc_entry + b"\x00" * (168 - len(exc_entry))
+
+            dmp_file = Path(tmp) / "test_crash.dmp"
+            dmp_file.write_bytes(bytes(buf))
+            parsed = parse_minidump_fault(dmp_file)
+            self.assertIsNotNone(parsed)
+            assert parsed is not None
+            self.assertEqual(parsed["exception_code"], "0xc0000005")
+            self.assertEqual(parsed["fault_module"], "metasecml.dll")
+            self.assertEqual(parsed["fault_offset"], "0x3781ff")
 
 
 if __name__ == "__main__":
