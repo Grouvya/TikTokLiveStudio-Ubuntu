@@ -49,7 +49,7 @@
 
 1. Download the latest `.deb` from [**Releases**](https://github.com/Grouvya/TikTokLiveStudio-Ubuntu/releases) and install it:
    ```bash
-   sudo apt install ./tiktok-live-studio-ubuntu_1.1.0_all.deb
+   sudo apt install ./tiktok-live-studio-ubuntu_1.1.1_all.deb
    ```
 2. Open **TikTok LIVE Studio (Ubuntu)** from your Ubuntu Applications menu, Desktop icon, or terminal:
    ```bash
@@ -64,7 +64,7 @@
 sudo snap install live-studio-for-tiktok --classic
 
 # Or install the .snap directly from GitHub Releases:
-sudo snap install --classic --dangerous ./live-studio-for-tiktok_1.1.0_amd64.snap
+sudo snap install --classic --dangerous ./live-studio-for-tiktok_1.1.1_amd64.snap
 ```
 
 ### Option 3: Build & Run from Source
@@ -78,7 +78,7 @@ sudo ./scripts/install_ubuntu_deps.sh
 
 # Build & install the .deb package (registers GNOME Software, app menu, and Desktop icon)
 ./scripts/build_deb.sh
-sudo apt install ./dist/tiktok-live-studio-ubuntu_1.1.0_all.deb
+sudo apt install ./dist/tiktok-live-studio-ubuntu_1.1.1_all.deb
 
 # Launch the Control Center GUI
 tiktok-live-studio-ubuntu gui

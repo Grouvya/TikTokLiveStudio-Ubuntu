@@ -124,6 +124,14 @@ def _updater_cache_path(prefix: Path) -> Path:
     return prefix / "drive_c" / "users" / "steamuser" / "AppData" / "Local" / "app_shell_cache_8311"
 
 
+def _readonly_system_dir_target() -> Path:
+    """Return a guaranteed root-owned, non-writable system directory visible inside Wine/bwrap."""
+    for candidate in (Path("/proc/bus"), Path("/usr/share/base-files"), Path("/proc")):
+        if candidate.is_dir():
+            return candidate
+    return Path("/proc")
+
+
 def apply_golive_version_pin(prefix: Path, version: str = GOLIVE_COMPAT_VERSION) -> dict[str, Any]:
     """Pin launcher_config.json to `version` and guard AppData/Local/app_shell_cache_8311 against silent auto-upgrade."""
     root = find_studio_install_root(prefix)
@@ -144,35 +152,44 @@ def apply_golive_version_pin(prefix: Path, version: str = GOLIVE_COMPAT_VERSION)
             except OSError:
                 pass
         cfg_file.write_text(json.dumps(pinned_cfg, separators=(",", ":")), encoding="utf-8")
-        try:
-            cfg_file.chmod(0o444)
-        except OSError:
-            pass
+        # Clean up any leftover backup file from earlier read-only attempts
+        backup = root / "launcher_config.json.backup"
+        if backup.exists():
+            try:
+                backup.chmod(0o644)
+                backup.unlink()
+            except OSError:
+                pass
 
-    # Replace the background updater download folder with a read-only file marker so TikTok's
-    # silent Electron updater cannot download and overwrite v1.40.2 with a crashing >= 1.41.2 build.
+    # Point the background updater download folder (`app_shell_cache_8311`) at a root-owned
+    # non-writable directory (e.g. /proc/bus) via symlink. Unlike a regular read-only file
+    # (which Wine can unlink/recreate) or a user-owned 0555 folder (which Wine's
+    # SetFileAttributesW can chmod back), a symlink to a root-owned directory appears as a
+    # directory to CreateDirectoryW, cannot be chmod'd or written into, and causes TikTok's
+    # silent updater to abort cleanly without launching an installer or restarting in a loop.
     cache_path = _updater_cache_path(prefix)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
-    if cache_path.is_dir():
-        shutil.rmtree(cache_path, ignore_errors=True)
-    if cache_path.exists():
-        try:
-            cache_path.chmod(0o644)
-        except OSError:
-            pass
-    cache_path.write_text(
-        f"Pinned to Go LIVE-compatible TikTok LIVE Studio v{version} by tiktok-live-studio-ubuntu.\n"
-        "Disable 'Pin Go LIVE-Compatible Build' in Runtime & Settings to re-enable in-app updates.\n",
-        encoding="utf-8",
-    )
-    try:
-        cache_path.chmod(0o444)
-    except OSError:
-        pass
+    target_dir = _readonly_system_dir_target()
+    if cache_path.is_symlink():
+        if os.readlink(cache_path) != str(target_dir):
+            cache_path.unlink()
+            cache_path.symlink_to(target_dir)
+    else:
+        if cache_path.is_dir():
+            shutil.rmtree(cache_path, ignore_errors=True)
+        elif cache_path.exists():
+            try:
+                cache_path.chmod(0o644)
+            except OSError:
+                pass
+            cache_path.unlink(missing_ok=True)
+        cache_path.symlink_to(target_dir)
+
     return {
         "version": version,
         "launcher_config": str(cfg_file),
         "updater_guard": str(cache_path),
+        "updater_guard_target": str(target_dir),
     }
 
 
@@ -180,14 +197,19 @@ def release_golive_version_pin(prefix: Path) -> None:
     """Restore writable launcher_config.json and remove the in-app updater guard."""
     root = find_studio_install_root(prefix)
     cfg_file = root / "launcher_config.json"
-    if cfg_file.is_file():
+    if cfg_file.is_file() and not cfg_file.is_symlink():
         try:
             cfg_file.chmod(0o644)
         except OSError:
             pass
 
     cache_path = _updater_cache_path(prefix)
-    if cache_path.is_file():
+    if cache_path.is_symlink():
+        try:
+            cache_path.unlink()
+        except OSError:
+            pass
+    elif cache_path.is_file():
         try:
             cache_path.chmod(0o644)
             cache_path.unlink()

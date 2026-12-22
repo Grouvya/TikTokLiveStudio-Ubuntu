@@ -411,14 +411,15 @@ class TestBridgesAndProbe(unittest.TestCase):
             guard_file = Path(info["updater_guard"])
             self.assertTrue(cfg_file.is_file())
             self.assertEqual(json.loads(cfg_file.read_text(encoding="utf-8"))["cur_path"], "1.40.2")
-            self.assertEqual(stat.S_IMODE(cfg_file.stat().st_mode), 0o444)
-            self.assertTrue(guard_file.is_file())
-            self.assertFalse(guard_file.is_dir())
-            self.assertEqual(stat.S_IMODE(guard_file.stat().st_mode), 0o444)
+            self.assertTrue(guard_file.is_symlink())
+            self.assertEqual(os.readlink(guard_file), info["updater_guard_target"])
+            # Re-applying pin idempotently must succeed without raising IsADirectoryError
+            info2 = apply_golive_version_pin(prefix, "1.40.2")
+            self.assertEqual(info2["updater_guard_target"], info["updater_guard_target"])
 
             release_golive_version_pin(prefix)
-            self.assertEqual(stat.S_IMODE(cfg_file.stat().st_mode), 0o644)
             self.assertFalse(guard_file.exists())
+            self.assertFalse(guard_file.is_symlink())
 
             # Build a minimal valid MDMP minidump with ModuleListStream (4) and ExceptionStream (6)
             mod_name_utf16 = "C:\\Program Files\\TikTok LIVE Studio\\1.42.4\\metasecml.dll".encode("utf-16-le")
