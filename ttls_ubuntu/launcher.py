@@ -1,0 +1,421 @@
+"""Unified TikTok LIVE Studio launcher coordinating runtime, updates, audio, and capture."""
+
+from __future__ import annotations
+
+import subprocess
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .audio_bridge import (
+    download_and_install_mmdevapi,
+    setup_audio_mix,
+    sync_mmdevapi_override,
+    teardown_audio_mix,
+)
+from .capture_bridge import (
+    CaptureOptions,
+    check_v4l2_capture_ready,
+    find_virtual_camera_device,
+    read_capture_status,
+    spawn_capture_background,
+    spawn_standby_background,
+    stop_capture_bridge,
+)
+from .config import WINEX11_MATCHED_PROTON_TAG, AppConfig, AppPaths
+from .display_capture_shm import (
+    download_and_install_winex11,
+    find_winex11_matched_proton,
+    is_proton_compatible_with_winex11,
+    prepare_patched_proton,
+    read_display_daemon_status,
+    request_display_capture_switch,
+    spawn_display_daemon_background,
+    stop_display_daemon,
+)
+from .installer import (
+    detect_installed_version,
+    download_official_installer,
+    fetch_latest_release,
+    find_studio_executable,
+    is_newer_version,
+    run_silent_install,
+)
+from .runtime import (
+    build_proton_env,
+    discover_umu_run,
+    install_ge_proton,
+    install_umu_zipapp,
+    select_proton,
+)
+
+
+def ensure_installed_or_updated(
+    paths: AppPaths,
+    cfg: AppConfig,
+    *,
+    check_updates: bool = True,
+) -> Path:
+    """Ensure TikTok LIVE Studio is installed and optionally up to date before launch."""
+    prefix = cfg.effective_prefix(paths)
+    exe = find_studio_executable(prefix)
+    installed_version = detect_installed_version(prefix, paths)
+
+    if exe is None:
+        print("[launch] TikTok LIVE Studio is not installed yet. Fetching latest official release...")
+        release = fetch_latest_release()
+        installer = download_official_installer(paths, release)
+        exe = run_silent_install(paths, cfg, installer, version=release.version)
+        if exe is None:
+            raise RuntimeError(
+                f"Installer completed, but TikTok LIVE Studio executable was not found in {prefix}."
+            )
+        return exe
+
+    if check_updates and cfg.auto_update:
+        try:
+            release = fetch_latest_release(timeout=8.0)
+            if installed_version and is_newer_version(release.version, installed_version):
+                print(
+                    f"[update] Server offers newer TikTok LIVE Studio {release.version} "
+                    f"(installed: {installed_version}). Updating silently..."
+                )
+                installer = download_official_installer(paths, release)
+                updated_exe = run_silent_install(paths, cfg, installer, version=release.version)
+                if updated_exe:
+                    exe = updated_exe
+        except Exception as exc:
+            print(f"[update] Skipping update check ({exc}); launching installed build.")
+
+    return exe
+
+
+def start_studio_process(
+    paths: AppPaths,
+    cfg: AppConfig,
+    *,
+    check_updates: bool = True,
+    software_gl: bool | None = None,
+    with_capture: bool = False,
+    with_audio_mix: bool = False,
+    extra_args: list[str] | None = None,
+) -> tuple[subprocess.Popen[bytes], Path, bool, bool]:
+    """Start TikTok LIVE Studio asynchronously and return (proc, log_path, started_capture, started_audio)."""
+    paths.ensure_dirs()
+    umu = discover_umu_run(paths, cfg)
+    if not umu:
+        print("[launch] umu-run not found; auto-installing portable umu-launcher...")
+        umu = install_umu_zipapp(paths)
+    proton = select_proton(paths, cfg)
+    if not proton:
+        print("[launch] No GE-Proton found; auto-downloading latest GE-Proton...")
+        proton = install_ge_proton(paths)
+
+    exe = ensure_installed_or_updated(paths, cfg, check_updates=check_updates)
+
+    # Auto-install & sync patched mmdevapi.dll so microphones & speakers work out of the box
+    if sync_mmdevapi_override(paths, cfg):
+        print("[audio] Synced patched mmdevapi.dll into prefix.")
+    elif cfg.auto_install_mmdevapi:
+        try:
+            target = download_and_install_mmdevapi(paths, cfg)
+            print(f"[audio] Auto-downloaded & installed patched mmdevapi.dll -> {target}")
+        except Exception as exc:
+            print(f"[audio] Warning: could not auto-download mmdevapi.dll ({exc}); continuing with stock Wine audio.")
+
+    # Auto-install & configure patched winex11.so ONLY on its exact ABI-matched GE-Proton (GE-Proton11-11)
+    effective_proton = proton
+    shm_base: Path | None = None
+    winex11_path = Path(cfg.winex11_so_path).expanduser() if cfg.winex11_so_path else paths.overrides_dir / "winex11.so"
+    if not winex11_path.is_file() and cfg.auto_install_winex11:
+        try:
+            winex11_path = download_and_install_winex11(paths, cfg)
+            print(f"[display] Auto-downloaded patched winex11.so -> {winex11_path}")
+        except Exception as exc:
+            print(f"[display] Warning: could not auto-download winex11.so ({exc}); Display Capture may be black on Wayland.")
+
+    started_capture = False
+    started_audio = False
+
+    if cfg.auto_install_winex11 and winex11_path.is_file():
+        matched_proton = proton if is_proton_compatible_with_winex11(proton) else find_winex11_matched_proton(paths, cfg)
+        if matched_proton is None:
+            try:
+                print(
+                    f"[display] Downloading ABI-matched {WINEX11_MATCHED_PROTON_TAG} "
+                    f"(required so winex11.so matches Wine's X11 driver ABI cleanly)..."
+                )
+                matched_proton = install_ge_proton(paths, tag=WINEX11_MATCHED_PROTON_TAG)
+            except Exception as exc:
+                print(f"[display] Warning: could not download {WINEX11_MATCHED_PROTON_TAG} ({exc}); launching unmodified {proton.name}.")
+        if matched_proton is not None:
+            try:
+                effective_proton = prepare_patched_proton(paths, matched_proton, winex11_path)
+                shm_base = paths.shm_capture_base
+                daemon_status = read_display_daemon_status(paths, cfg)
+                if not daemon_status["running"]:
+                    print("[display] Starting native Wayland SHM Display Capture daemon...")
+                    spawn_display_daemon_background(paths, pick_immediately=with_capture)
+                    started_capture = True
+                    time.sleep(0.3)
+                elif with_capture:
+                    request_display_capture_switch(paths)
+            except Exception as exc:
+                print(f"[display] Warning: could not prepare Display Capture overlay ({exc}); launching unmodified {proton.name}.")
+
+    if with_audio_mix:
+        print("[audio] Starting PipeWire virtual audio mix...")
+        setup_audio_mix(paths, cfg, include_mic_loopback=True)
+        started_audio = True
+
+    if cfg.auto_standby_camera:
+        vcam = find_virtual_camera_device(cfg.capture_device, cfg.capture_label)
+        cap_status = read_capture_status(paths, cfg)
+        if vcam and not cap_status["running"]:
+            ready, _ = check_v4l2_capture_ready(vcam)
+            if not ready:
+                print(f"[capture] Activating standby virtual camera on {vcam}...")
+                opts = CaptureOptions(
+                    device=vcam,
+                    width=cfg.capture_width,
+                    height=cfg.capture_height,
+                    fps=2,
+                )
+                spawn_standby_background(paths, opts)
+
+    env = build_proton_env(
+        paths,
+        cfg,
+        effective_proton,
+        software_gl_override=software_gl,
+        shm_capture_base=shm_base,
+    )
+    use_sw = cfg.software_gl if software_gl is None else software_gl
+    launch_args = list(extra_args or [])
+    if use_sw:
+        for flag in ("--disable-gpu", "--disable-gpu-compositing"):
+            if flag not in launch_args:
+                launch_args.append(flag)
+    cmd = [str(umu), str(exe), *launch_args]
+
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    log_path = paths.logs_dir / f"launch-{ts}.log"
+    print(f"[launch] Runtime : {proton.name} (display-capture={'ON' if shm_base else 'OFF'}) via {umu}")
+    print(f"[launch] Prefix  : {env['WINEPREFIX']}")
+    print(f"[launch] App     : {exe}")
+    print(f"[launch] Log     : {log_path}")
+
+    log_f = log_path.open("w", encoding="utf-8")
+    try:
+        proc = subprocess.Popen(cmd, env=env, stdout=log_f, stderr=subprocess.STDOUT)
+    finally:
+        log_f.close()
+    return proc, log_path, started_capture, started_audio
+
+
+def launch_studio(
+    paths: AppPaths,
+    cfg: AppConfig,
+    *,
+    check_updates: bool = True,
+    software_gl: bool | None = None,
+    with_capture: bool = False,
+    with_audio_mix: bool = False,
+    extra_args: list[str] | None = None,
+) -> int:
+    """Launch TikTok LIVE Studio and wait for it to exit."""
+    proc, _log_path, started_capture, started_audio = start_studio_process(
+        paths,
+        cfg,
+        check_updates=check_updates,
+        software_gl=software_gl,
+        with_capture=with_capture,
+        with_audio_mix=with_audio_mix,
+        extra_args=extra_args,
+    )
+    try:
+        return proc.wait()
+    finally:
+        if started_capture:
+            stop_display_daemon(paths)
+            stop_capture_bridge(paths)
+        if started_audio:
+            teardown_audio_mix(paths)
+
+
+def inspect_app_debug_summary(paths: AppPaths, cfg: AppConfig) -> dict[str, object]:
+    """Analyze TikTok LIVE Studio internal logs inside the Wine prefix for known compatibility issues."""
+    import re
+    from .capture_bridge import check_v4l2_capture_ready
+
+    prefix = cfg.effective_prefix(paths)
+    roaming_logs = (
+        prefix / "drive_c" / "users" / "steamuser" / "AppData" / "Roaming" / "TikTok LIVE Studio" / "logs"
+    )
+    version = detect_installed_version(prefix, paths)
+    findings: list[dict[str, str]] = []
+    detected_cameras: list[str] = []
+    detected_audio_devices: list[str] = []
+    webgpu_info = ""
+    audio_devices_empty = False
+    wasapi_prop_error = False
+    shared_texture_resize_error = False
+    latest_main_mtime = 0.0
+
+    if roaming_logs.is_dir():
+        main_logs = sorted(roaming_logs.glob("LS-main.*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if main_logs:
+            latest_main_mtime = main_logs[0].stat().st_mtime
+            text = main_logs[0].read_text(encoding="utf-8", errors="replace")
+            # Inspect ONLY the latest EnumCaptureAudio response (daily logs append across sessions)
+            audio_matches = list(
+                re.finditer(r"ls_audio\.EnumCaptureAudio\.Request.*?audioDevices:\s*\[(.*?)\]", text, re.S)
+            )
+            if audio_matches:
+                last_audio_block = audio_matches[-1].group(1).strip()
+                if not last_audio_block:
+                    audio_devices_empty = True
+                else:
+                    for am in re.finditer(r"name:\s*'([^']+)'", last_audio_block):
+                        if am.group(1) not in detected_audio_devices:
+                            detected_audio_devices.append(am.group(1))
+
+            cam_matches = list(
+                re.finditer(r"ls_camera\.EnumInputs\.Request.*?devices:\s*\[(.*?)\]", text, re.S)
+            )
+            if cam_matches:
+                for name_m in re.finditer(r"name:\s*'([^']+)'", cam_matches[-1].group(1)):
+                    cam = name_m.group(1)
+                    if cam not in detected_cameras:
+                        detected_cameras.append(cam)
+
+        rend_logs = sorted(roaming_logs.glob("LS-renderer.*.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if rend_logs:
+            rtext = rend_logs[0].read_text(encoding="utf-8", errors="replace")
+            wgpu_m = re.findall(r"WebGPU Adapter Info:,(\{[^\n]+\})", rtext)
+            if wgpu_m:
+                webgpu_info = wgpu_m[-1]
+            if "SharedTexture_STDisplay_ _resizeInternal failed" in rtext:
+                shared_texture_resize_error = True
+
+        sdk_logs = sorted(roaming_logs.glob("*-server_sdkv2.txt"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if sdk_logs:
+            stext = sdk_logs[0].read_text(encoding="utf-8", errors="replace")
+            if "wasapi_device_info.cc" in stext and "IPropertyStore::GetValue failed" in stext:
+                wasapi_prop_error = True
+
+    mm_marker = prefix / ".ttls_mmdevapi_patched"
+    mm_installed_after_last_run = (
+        mm_marker.exists() and latest_main_mtime > 0 and mm_marker.stat().st_mtime > latest_main_mtime
+    )
+
+    if mm_installed_after_last_run:
+        findings.append(
+            {
+                "severity": "ok",
+                "area": "Audio Devices (WASAPI / mmdevapi)",
+                "detail": "Patched mmdevapi.dll was installed AFTER your last TikTok run.",
+                "fix": "Relaunch TikTok LIVE Studio now to pick up your PipeWire microphones & speakers.",
+            }
+        )
+    elif detected_audio_devices:
+        findings.append(
+            {
+                "severity": "ok",
+                "area": "Audio Devices (WASAPI / mmdevapi)",
+                "detail": f"TikTok detected {len(detected_audio_devices)} PipeWire audio device(s): {', '.join(detected_audio_devices[:4])}",
+                "fix": "",
+            }
+        )
+    elif mm_marker.exists() and not audio_devices_empty:
+        findings.append(
+            {
+                "severity": "ok",
+                "area": "Audio Devices (WASAPI / mmdevapi)",
+                "detail": "Patched mmdevapi.dll is active in prefix (no empty audio enumeration detected).",
+                "fix": "",
+            }
+        )
+    elif audio_devices_empty or wasapi_prop_error:
+        findings.append(
+            {
+                "severity": "fail",
+                "area": "Audio Devices (WASAPI / mmdevapi)",
+                "detail": "MediaSDK_Server returned 0 audio devices (ls_audio.EnumCaptureAudio=[]). Stock Wine mmdevapi.dll stubs IDeviceTopology.",
+                "fix": "Run `tiktok-live-studio-ubuntu audio auto-install-mmdevapi` (or click Auto-Download DLL in the GUI) and restart TikTok.",
+            }
+        )
+    else:
+        findings.append(
+            {
+                "severity": "ok",
+                "area": "Audio Devices (WASAPI / mmdevapi)",
+                "detail": "No empty WASAPI device enumeration detected in latest logs.",
+                "fix": "",
+            }
+        )
+
+    shm_st = read_display_daemon_status(paths, cfg)
+    if shm_st["winex11_installed"]:
+        st = shm_st.get("state") or {}
+        if shm_st["running"] and st.get("streaming"):
+            d_detail = f"Streaming {st.get('width', 0)}x{st.get('height', 0)} ({st.get('frames', 0)} frames) via /dev/shm into winex11.so."
+        else:
+            d_detail = f"Patched winex11.so ready ({shm_st['winex11_path']}); daemon auto-starts with TikTok."
+        findings.append(
+            {
+                "severity": "ok",
+                "area": "Native Display Capture (winex11.so + Wayland SHM)",
+                "detail": d_detail,
+                "fix": "",
+            }
+        )
+    else:
+        findings.append(
+            {
+                "severity": "warn",
+                "area": "Native Display Capture (winex11.so + Wayland SHM)",
+                "detail": "Patched winex11.so is not installed yet.",
+                "fix": "Run `tiktok-live-studio-ubuntu capture install-winex11` or click Auto-Setup Everything.",
+            }
+        )
+
+    v4l_ready, v4l_detail = check_v4l2_capture_ready(cfg.capture_device)
+    if not v4l_ready:
+        findings.append(
+            {
+                "severity": "warn",
+                "area": "Virtual Camera Visibility (v4l2loopback)",
+                "detail": f"{v4l_detail} (TikTok currently sees cameras: {detected_cameras or ['none']}).",
+                "fix": "Start capture (or `tiktok-live-studio-ubuntu capture standby`) BEFORE launching TikTok LIVE Studio so exclusive_caps=1 advertises Video Capture to Wine DirectShow.",
+            }
+        )
+    else:
+        findings.append(
+            {
+                "severity": "ok",
+                "area": "Virtual Camera Visibility (v4l2loopback)",
+                "detail": f"{v4l_detail} (TikTok sees cameras: {detected_cameras or ['none']}).",
+                "fix": "",
+            }
+        )
+
+    if webgpu_info:
+        findings.append(
+            {
+                "severity": "warn" if shared_texture_resize_error else "ok",
+                "area": "GPU / WebGPU Preview",
+                "detail": f"Adapter: {webgpu_info}"
+                + (" (non-fatal SharedTexture resize warning logged)" if shared_texture_resize_error else ""),
+                "fix": "If canvas preview is black, test `--software-gl` fallback.",
+            }
+        )
+
+    return {
+        "installed_version": version,
+        "roaming_logs_dir": str(roaming_logs),
+        "roaming_logs_exist": roaming_logs.is_dir(),
+        "detected_cameras": detected_cameras,
+        "webgpu_adapter": webgpu_info,
+        "findings": findings,
+    }

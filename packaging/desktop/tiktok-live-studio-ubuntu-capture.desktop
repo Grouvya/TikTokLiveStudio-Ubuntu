@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=TikTok LIVE Studio — Switch Wayland Capture
+GenericName=Wayland Screen & Window Capture Picker
+Comment=Pick or switch the Wayland screen/window streamed to TikTok LIVE Studio virtual camera
+Exec=tiktok-live-studio-ubuntu capture switch
+Icon=tiktok-live-studio-ubuntu
+Terminal=false
+Categories=AudioVideo;Video;
+StartupNotify=false

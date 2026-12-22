@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.tiktok_live_studio_ubuntu</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>TikTok LIVE Studio (Ubuntu)</name>
+  <summary>Run TikTok LIVE Studio on Ubuntu with PipeWire and Wayland capture</summary>
+  <description>
+    <p>
+      An Ubuntu 24.04/26.04 LTS compatibility layer and native GTK 4 + Libadwaita
+      Control Center for running TikTok LIVE Studio on Linux.
+    </p>
+    <p>Key features:</p>
+    <ul>
+      <li>Automatic setup of umu-launcher, ABI-matched GE-Proton, and official TikTok LIVE Studio silent installation</li>
+      <li>Automatic Wine mmdevapi.dll IDeviceTopology fix for PipeWire microphones and speakers</li>
+      <li>Native Wayland Display Capture via patched winex11.so and Ubuntu ScreenCast Portal shared memory</li>
+      <li>Live system diagnostics, PipeWire virtual audio mix bus, and built-in log analyzer</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.tiktok_live_studio_ubuntu.desktop</launchable>
+  <icon type="stock">tiktok-live-studio-ubuntu</icon>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>Recorder</category>
+  </categories>
+  <keywords>
+    <keyword>tiktok</keyword>
+    <keyword>live</keyword>
+    <keyword>streaming</keyword>
+    <keyword>broadcast</keyword>
+    <keyword>proton</keyword>
+    <keyword>wayland</keyword>
+  </keywords>
+  <developer id="io.github.grouvya">
+    <name>Gio Kupatadze (Grouvya)</name>
+  </developer>
+  <url type="homepage">https://github.com/Grouvya/TikTokLiveStudio-Ubuntu</url>
+  <url type="bugtracker">https://github.com/Grouvya/TikTokLiveStudio-Ubuntu/issues</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Control Center Dashboard with live Ubuntu compatibility diagnostics</caption>
+      <image>https://raw.githubusercontent.com/Grouvya/TikTokLiveStudio-Ubuntu/main/screenshots/dashboard.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Wayland Display Capture &amp; PipeWire Audio bridge controls</caption>
+      <image>https://raw.githubusercontent.com/Grouvya/TikTokLiveStudio-Ubuntu/main/screenshots/capture-audio.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="1.0.0" date="2026-12-22">
+      <description>
+        <p>Initial Ubuntu 24.04/26.04 LTS release with GTK 4 + Libadwaita Control Center, automatic DLL setup, PipeWire audio, and native Wayland Display Capture.</p>
+      </description>
+    </release>
+  </releases>
+</component>

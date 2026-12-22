@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tiktok-live-studio-ubuntu"
+version = "1.0.0"
+description = "Ubuntu 24.04/26.04 compatibility layer for TikTok LIVE Studio using GE-Proton, umu-launcher, PipeWire, and Wayland v4l2loopback capture."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+[project.scripts]
+tiktok-live-studio-ubuntu = "ttls_ubuntu.cli:main"
+tiktok-live-studio-ubuntu-gui = "ttls_ubuntu.gui:launch_gui"
+ttls-ubuntu = "ttls_ubuntu.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ttls_ubuntu*"]

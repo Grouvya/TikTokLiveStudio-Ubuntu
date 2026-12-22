@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build & validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            python3 \
+            python3-gi \
+            gir1.2-gdkpixbuf-2.0 \
+            desktop-file-utils \
+            appstream
+
+      - name: Check Python syntax & run unit tests
+        run: |
+          python3 -m py_compile ttls_ubuntu/*.py tests/*.py
+          python3 -m unittest discover -s tests -v
+
+      - name: Check shell script syntax
+        run: |
+          bash -n scripts/build_deb.sh
+          bash -n scripts/install_ubuntu_deps.sh
+          bash -n scripts/build_mmdevapi.sh
+
+      - name: Validate desktop entries & AppStream metainfo
+        run: |
+          desktop-file-validate packaging/desktop/io.github.tiktok_live_studio_ubuntu.desktop
+          desktop-file-validate packaging/desktop/tiktok-live-studio-ubuntu-capture.desktop
+          appstreamcli validate --no-net packaging/metainfo/io.github.tiktok_live_studio_ubuntu.metainfo.xml
+
+      - name: Build Ubuntu .deb package
+        run: |
+          ./scripts/build_deb.sh
+          dpkg-deb --contents dist/tiktok-live-studio-ubuntu_*.deb
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiktok-live-studio-ubuntu-deb
+          path: dist/tiktok-live-studio-ubuntu_*.deb

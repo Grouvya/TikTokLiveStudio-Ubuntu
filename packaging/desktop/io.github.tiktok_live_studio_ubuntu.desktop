@@ -1,0 +1,33 @@
+[Desktop Entry]
+Type=Application
+Name=TikTok LIVE Studio (Ubuntu)
+GenericName=Live Streaming Studio Configurator
+Comment=Configure and run TikTok LIVE Studio on Ubuntu via GE-Proton, umu-launcher, PipeWire, and Wayland Display Capture
+Exec=tiktok-live-studio-ubuntu gui
+Icon=tiktok-live-studio-ubuntu
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+Keywords=tiktok;live;studio;streaming;broadcast;proton;wayland;
+StartupNotify=true
+StartupWMClass=io.github.tiktok_live_studio_ubuntu
+Actions=DirectLaunch;LaunchWithCapture;SwitchCapture;Doctor;Winecfg;
+
+[Desktop Action DirectLaunch]
+Name=Direct Launch TikTok LIVE Studio
+Exec=tiktok-live-studio-ubuntu launch
+
+[Desktop Action LaunchWithCapture]
+Name=Launch with Wayland Screen/Window Capture
+Exec=tiktok-live-studio-ubuntu launch --with-capture
+
+[Desktop Action SwitchCapture]
+Name=Switch Wayland Capture Source
+Exec=tiktok-live-studio-ubuntu capture switch
+
+[Desktop Action Doctor]
+Name=Run Compatibility Diagnostics
+Exec=x-terminal-emulator -e bash -lc "tiktok-live-studio-ubuntu doctor; read -rp 'Press Enter to close...'"
+
+[Desktop Action Winecfg]
+Name=Open Wine Prefix Settings (winecfg)
+Exec=tiktok-live-studio-ubuntu prefix winecfg
