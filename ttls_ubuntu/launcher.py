@@ -14,6 +14,7 @@ from .audio_bridge import (
     sync_mmdevapi_override,
     teardown_audio_mix,
 )
+from .bcrypt_fix import bcrypt_rc4_status, install_bcrypt_rc4_override
 from .capture_bridge import (
     CaptureOptions,
     check_v4l2_capture_ready,
@@ -213,6 +214,14 @@ def start_studio_process(
                     fps=2,
                 )
                 spawn_standby_background(paths, opts)
+
+    # Auto-install Wine CNG RC4 proxy bcrypt.dll (fixes Go LIVE metasecml.dll 0xC0000005 crash on >= 1.41.2)
+    if cfg.auto_install_bcrypt_rc4:
+        try:
+            bc_target = install_bcrypt_rc4_override(paths, cfg, proton_path=effective_proton)
+            print(f"[crypto] Synced Wine CNG RC4 fix (bcrypt.dll) -> {bc_target}")
+        except Exception as exc:
+            print(f"[crypto] Warning: could not sync bcrypt.dll RC4 fix ({exc}); Go LIVE may crash on >= 1.41.2.")
 
     env = build_proton_env(
         paths,
@@ -509,37 +518,42 @@ def inspect_app_debug_summary(paths: AppPaths, cfg: AppConfig) -> dict[str, obje
             }
         )
 
+    bc_st = bcrypt_rc4_status(paths, cfg)
     latest_crash = inspect_latest_crash_dump(prefix)
     if latest_crash:
         fault_mod = str(latest_crash.get("fault_module") or "")
         fault_off = str(latest_crash.get("fault_offset") or "")
         exc_code = str(latest_crash.get("exception_code") or "")
         if fault_mod.lower() == "metasecml.dll" and exc_code.lower() == "0xc0000005":
-            compat_exe = find_version_executable(prefix, GOLIVE_COMPAT_VERSION)
-            if version == GOLIVE_COMPAT_VERSION and compat_exe and cfg.pin_golive_compatible_version:
+            bc_marker = prefix / ".ttls_bcrypt_rc4_patched"
+            bc_newer = (
+                bc_st["active"]
+                and bc_marker.exists()
+                and float(latest_crash.get("mtime") or 0.0) < bc_marker.stat().st_mtime
+            )
+            if bc_st["active"] and (bc_newer or cfg.auto_install_bcrypt_rc4):
                 findings.append(
                     {
                         "severity": "ok",
-                        "area": "Go LIVE Stability (metasecml.dll)",
+                        "area": "Go LIVE Crypto Fix (bcrypt RC4 / metasecml.dll)",
                         "detail": (
                             f"Previous crash dump ({latest_crash['dump_file']}: {exc_code} in {fault_mod}+{fault_off}) "
-                            f"was from an older >= 1.41.2 session. Pinned Go LIVE-compatible v{GOLIVE_COMPAT_VERSION} is now active."
+                            "occurred before the Wine CNG RC4 bcrypt.dll fix was applied. RC4 fix is now active."
                         ),
-                        "fix": "",
+                        "fix": "Relaunch TikTok LIVE Studio to go live with CNG RC4 active.",
                     }
                 )
             else:
                 findings.append(
                     {
                         "severity": "fail",
-                        "area": "Go LIVE Crash (metasecml.dll)",
+                        "area": "Go LIVE Crash (metasecml.dll / Wine RC4)",
                         "detail": (
                             f"Latest crash dump ({latest_crash['dump_file']}) hit {exc_code} in {fault_mod}+{fault_off} "
-                            f"(known Wine/Proton regression in TikTok LIVE Studio >= 1.41.2 when starting Go LIVE)."
+                            "because stock Wine bcrypt.dll returns STATUS_NOT_SUPPORTED for L\"RC4\"."
                         ),
                         "fix": (
-                            f"Enable 'Pin Go LIVE-Compatible Build (v{GOLIVE_COMPAT_VERSION})' in Runtime & Settings "
-                            f"or run `tiktok-live-studio-ubuntu install --compat`."
+                            "Run `tiktok-live-studio-ubuntu runtime install-bcrypt` (or enable 'Wine RC4 Crypto Fix' in Runtime & Settings) and relaunch."
                         ),
                     }
                 )
@@ -555,28 +569,25 @@ def inspect_app_debug_summary(paths: AppPaths, cfg: AppConfig) -> dict[str, obje
                     "fix": "Inspect the full logs in the Logs folder if crashes recur.",
                 }
             )
-    elif version and is_golive_broken_version(version) and not cfg.pin_golive_compatible_version:
-        findings.append(
-            {
-                "severity": "warn",
-                "area": "Go LIVE Stability (metasecml.dll)",
-                "detail": (
-                    f"Installed TikTok LIVE Studio v{version} is known to crash ~1-2s after Go LIVE "
-                    f"in metasecml.dll under Wine/Proton."
-                ),
-                "fix": (
-                    f"Enable 'Pin Go LIVE-Compatible Build (v{GOLIVE_COMPAT_VERSION})' or run "
-                    f"`tiktok-live-studio-ubuntu install --compat`."
-                ),
-            }
-        )
-    elif version == GOLIVE_COMPAT_VERSION:
+    elif bc_st["active"]:
         findings.append(
             {
                 "severity": "ok",
-                "area": "Go LIVE Stability (metasecml.dll)",
-                "detail": f"Official Go LIVE-compatible TikTok LIVE Studio v{GOLIVE_COMPAT_VERSION} is installed and pinned.",
+                "area": "Go LIVE Crypto Fix (bcrypt RC4 / metasecml.dll)",
+                "detail": f"Wine CNG RC4 bcrypt.dll proxy is active ({bc_st['target_path']}).",
                 "fix": "",
+            }
+        )
+    elif version and is_golive_broken_version(version):
+        findings.append(
+            {
+                "severity": "warn",
+                "area": "Go LIVE Crypto Fix (bcrypt RC4 / metasecml.dll)",
+                "detail": (
+                    f"TikTok LIVE Studio v{version} requires Wine CNG RC4 support in bcrypt.dll "
+                    "or Go LIVE will crash ~1-2s after starting."
+                ),
+                "fix": "Run `tiktok-live-studio-ubuntu runtime install-bcrypt` or launch via v1.2.0+.",
             }
         )
 

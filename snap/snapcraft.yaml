@@ -1,6 +1,6 @@
 name: live-studio-for-tiktok
 base: core24
-version: '1.1.1'
+version: '1.2.0'
 title: LIVE Studio for TikTok (Ubuntu)
 summary: Run TikTok LIVE Studio on Ubuntu with PipeWire audio & Wayland Display Capture
 description: |

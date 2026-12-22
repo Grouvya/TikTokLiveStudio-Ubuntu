@@ -28,6 +28,7 @@ mkdir -p \
     "$STAGE_DIR/usr/share/icons/hicolor/256x256/apps" \
     "$STAGE_DIR/usr/share/pixmaps" \
     "$STAGE_DIR/usr/share/doc/$PKG_NAME" \
+    "$STAGE_DIR/usr/share/$PKG_NAME/assets" \
     "$STAGE_DIR/usr/share/$PKG_NAME/scripts" \
     "$STAGE_DIR/usr/share/$PKG_NAME/v4l2loopback"
 chmod 0755 "$STAGE_DIR" "$STAGE_DIR/DEBIAN"
@@ -86,6 +87,10 @@ try:
 except Exception as exc:
     print(f"[warn] Could not pre-render PNG icons from SVG ({exc}); SVG icon still included.", file=sys.stderr)
 PYEOF
+install -m 0644 "$ROOT_DIR/assets/bcrypt_rc4.dll" \
+    "$STAGE_DIR/usr/share/$PKG_NAME/assets/bcrypt_rc4.dll"
+install -m 0755 "$ROOT_DIR/scripts/build_bcrypt_rc4.sh" \
+    "$STAGE_DIR/usr/share/$PKG_NAME/scripts/build_bcrypt_rc4.sh"
 install -m 0755 "$ROOT_DIR/scripts/install_ubuntu_deps.sh" \
     "$STAGE_DIR/usr/share/$PKG_NAME/scripts/install_ubuntu_deps.sh"
 install -m 0755 "$ROOT_DIR/scripts/build_mmdevapi.sh" \

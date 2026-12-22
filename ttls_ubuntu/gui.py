@@ -634,11 +634,21 @@ def launch_gui(argv: list[str] | None = None) -> int:
 
             # Preferences toggles
             cfg_group = Adw.PreferencesGroup(title="Compatibility Options")
-            self.sw_pin_golive = Adw.SwitchRow(
-                title=f"Pin Go LIVE-Compatible Build (v{GOLIVE_COMPAT_VERSION})",
+            self.sw_auto_bcrypt = Adw.SwitchRow(
+                title="Auto-Install Wine RC4 Crypto Fix (bcrypt.dll)",
                 subtitle=(
-                    f"Keeps official unmodified v{GOLIVE_COMPAT_VERSION} and blocks silent auto-upgrade to >= 1.41.2 "
-                    "(fixes crash ~1-2s after clicking Go LIVE in metasecml.dll)"
+                    "Provides standard Windows CNG RC4 in Wine bcrypt.dll — fixes the Go LIVE crash "
+                    "in metasecml.dll on TikTok LIVE Studio >= 1.41.2 (including 1.42.4+)"
+                ),
+            )
+            self.sw_auto_bcrypt.set_active(self.cfg.auto_install_bcrypt_rc4)
+            self.sw_auto_bcrypt.connect("notify::active", self._on_cfg_toggle("auto_install_bcrypt_rc4"))
+            cfg_group.add(self.sw_auto_bcrypt)
+
+            self.sw_pin_golive = Adw.SwitchRow(
+                title=f"Pin Legacy Build (v{GOLIVE_COMPAT_VERSION})",
+                subtitle=(
+                    "Optional fallback: pins official v1.40.2 (off by default — latest 1.42.4+ works with the Wine RC4 fix above)"
                 ),
             )
             self.sw_pin_golive.set_active(self.cfg.pin_golive_compatible_version)

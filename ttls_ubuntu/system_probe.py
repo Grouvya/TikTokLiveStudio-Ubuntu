@@ -386,6 +386,28 @@ def run_doctor(paths: AppPaths, cfg: AppConfig) -> SystemReport:
             )
         )
 
+    # 6c. Go LIVE Crypto Fix (Wine CNG RC4 bcrypt.dll)
+    from .bcrypt_fix import bcrypt_rc4_status
+
+    bc_st = bcrypt_rc4_status(paths, cfg)
+    if bc_st["active"]:
+        checks.append(
+            CheckResult(
+                name="Go LIVE Crypto Fix (bcrypt RC4)",
+                status="ok",
+                summary=f"Wine CNG RC4 bcrypt.dll proxy active in prefix ({bc_st['target_path']})",
+            )
+        )
+    else:
+        checks.append(
+            CheckResult(
+                name="Go LIVE Crypto Fix (bcrypt RC4)",
+                status="warn",
+                summary="Wine CNG RC4 fix not yet applied to prefix (auto-applies on launch; prevents >=1.41.2 Go LIVE crash)",
+                hint="Run `tiktok-live-studio-ubuntu runtime install-bcrypt` or click Launch Studio.",
+            )
+        )
+
     # 9. TikTok LIVE Studio installation status
     from .config import GOLIVE_COMPAT_VERSION
     from .installer import (
@@ -399,24 +421,13 @@ def run_doctor(paths: AppPaths, cfg: AppConfig) -> SystemReport:
     exe = compat_exe if (cfg.pin_golive_compatible_version and compat_exe) else find_studio_executable(prefix)
     installed_ver = detect_installed_version(prefix, paths)
     if exe:
-        if cfg.pin_golive_compatible_version and compat_exe:
-            checks.append(
-                CheckResult(
-                    name="TikTok LIVE Studio App",
-                    status="ok",
-                    summary=f"v{GOLIVE_COMPAT_VERSION} (Go LIVE-compatible, pinned) at {compat_exe}",
-                )
-            )
-        elif installed_ver and is_golive_broken_version(installed_ver):
+        if installed_ver and is_golive_broken_version(installed_ver) and not bc_st["active"] and not cfg.auto_install_bcrypt_rc4:
             checks.append(
                 CheckResult(
                     name="TikTok LIVE Studio App",
                     status="warn",
-                    summary=f"v{installed_ver} installed (known metasecml.dll crash ~1-2s after Go LIVE under Wine)",
-                    hint=(
-                        f"Click Launch (with Go LIVE pin enabled) or run `tiktok-live-studio-ubuntu install --compat` "
-                        f"to switch to official Go LIVE-compatible v{GOLIVE_COMPAT_VERSION}."
-                    ),
+                    summary=f"v{installed_ver} installed without Wine CNG RC4 fix (Go LIVE will crash in metasecml.dll)",
+                    hint="Enable Wine RC4 Crypto Fix or run `tiktok-live-studio-ubuntu runtime install-bcrypt`.",
                 )
             )
         else:
@@ -424,7 +435,7 @@ def run_doctor(paths: AppPaths, cfg: AppConfig) -> SystemReport:
                 CheckResult(
                     name="TikTok LIVE Studio App",
                     status="ok",
-                    summary=f"Installed (v{installed_ver or 'unknown'}) at {exe}",
+                    summary=f"v{installed_ver or 'unknown'} at {exe}",
                 )
             )
     else:

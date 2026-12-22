@@ -16,6 +16,13 @@ from ttls_ubuntu.audio_bridge import (
     remove_mmdevapi_override,
     validate_patched_mmdevapi_dll,
 )
+from ttls_ubuntu.bcrypt_fix import (
+    bcrypt_rc4_status,
+    find_bundled_bcrypt_rc4_dll,
+    install_bcrypt_rc4_override,
+    remove_bcrypt_rc4_override,
+    validate_bcrypt_rc4_dll,
+)
 from ttls_ubuntu.capture_bridge import (
     CaptureOptions,
     build_gst_pipeline_description,
@@ -284,6 +291,8 @@ class TestBridgesAndProbe(unittest.TestCase):
             ["audio", "setup-mix"],
             ["audio", "auto-install-mmdevapi"],
             ["runtime", "status"],
+            ["runtime", "install-bcrypt"],
+            ["runtime", "remove-bcrypt"],
             ["prefix", "status"],
             ["config", "show"],
         ):
@@ -450,6 +459,51 @@ class TestBridgesAndProbe(unittest.TestCase):
             self.assertEqual(parsed["exception_code"], "0xc0000005")
             self.assertEqual(parsed["fault_module"], "metasecml.dll")
             self.assertEqual(parsed["fault_offset"], "0x3781ff")
+
+    def test_bcrypt_rc4_proxy_lifecycle_and_env(self) -> None:
+        bundled = find_bundled_bcrypt_rc4_dll()
+        self.assertIsNotNone(bundled)
+        assert bundled is not None
+        validate_bcrypt_rc4_dll(bundled)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "HOME": tmp,
+                "XDG_CONFIG_HOME": f"{tmp}/cfg",
+                "XDG_DATA_HOME": f"{tmp}/data",
+                "XDG_CACHE_HOME": f"{tmp}/cache",
+                "XDG_RUNTIME_DIR": f"{tmp}/run",
+            }
+            paths = AppPaths.resolve(env)
+            paths.ensure_dirs()
+            cfg = AppConfig()
+
+            proton_dir = Path(tmp) / "GE-Proton11-11-x86_64"
+            proton_bcrypt = proton_dir / "files" / "lib" / "wine" / "x86_64-windows" / "bcrypt.dll"
+            proton_bcrypt.parent.mkdir(parents=True)
+            proton_bcrypt.write_bytes(b"ORIG_WINE_BCRYPT")
+            proton_bcrypt.chmod(0o444)
+
+            sys32 = cfg.effective_prefix(paths) / "drive_c" / "windows" / "system32"
+            sys32.mkdir(parents=True)
+            (sys32 / "bcrypt.dll").symlink_to(proton_bcrypt)
+
+            installed = install_bcrypt_rc4_override(paths, cfg, proton_path=proton_dir)
+            self.assertEqual(installed, sys32 / "bcrypt.dll")
+            # Source Proton bcrypt.dll must remain untouched
+            self.assertEqual(proton_bcrypt.read_bytes(), b"ORIG_WINE_BCRYPT")
+            self.assertFalse((sys32 / "bcrypt.dll").is_symlink())
+            self.assertEqual((sys32 / "bcrypt_wine.dll").read_bytes(), b"ORIG_WINE_BCRYPT")
+            self.assertTrue(bcrypt_rc4_status(paths, cfg)["active"])
+
+            built_env = build_proton_env(paths, cfg, proton_dir, base_env={"PATH": "/usr/bin"})
+            self.assertIn("bcrypt=n,b", built_env["WINEDLLOVERRIDES"])
+
+            self.assertTrue(remove_bcrypt_rc4_override(paths, cfg))
+            self.assertFalse(bcrypt_rc4_status(paths, cfg)["active"])
+            self.assertTrue((sys32 / "bcrypt.dll").is_symlink())
+            self.assertEqual(os.readlink(sys32 / "bcrypt.dll"), str(proton_bcrypt))
+            self.assertFalse((sys32 / "bcrypt_wine.dll").exists())
 
 
 if __name__ == "__main__":

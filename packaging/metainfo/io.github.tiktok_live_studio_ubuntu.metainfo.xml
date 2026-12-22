@@ -50,6 +50,16 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.2.0" date="2026-12-22">
+      <description>
+        <p>True root-cause fix for the Go LIVE crash on latest TikTok LIVE Studio (&gt;= 1.41.2, including 1.42.4+) with no downgrade required.</p>
+        <ul>
+          <li>Adds a clean MIT-licensed Wine bcrypt.dll CNG RC4 proxy (assets/bcrypt_rc4.dll + source in packaging/bcrypt_rc4/) implementing BCRYPT_RC4_ALGORITHM while forwarding all other CNG calls directly to GE-Proton's own bcrypt.dll</li>
+          <li>Fixes Wine's STATUS_NOT_SUPPORTED (0xC00000BB) error on BCryptDecrypt(L"RC4"), allowing metasecml.dll to initialize cleanly and MSFrameSign to succeed on Go LIVE</li>
+          <li>Automatically disables legacy v1.40.2 version pinning so TikTok LIVE Studio updates cleanly without update loops</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.1" date="2026-12-22">
       <description>
         <p>Fixes the v1.40.2 silent auto-update restart loop by pointing the updater cache directory to a non-writable system directory symlink instead of a regular file, keeping TikTok LIVE Studio v1.40.2 running cleanly without restarting.</p>

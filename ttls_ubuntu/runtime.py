@@ -329,6 +329,12 @@ def build_proton_env(
     ):
         overrides.append("mmdevapi=n,b")
 
+    bcrypt_marker = prefix / ".ttls_bcrypt_rc4_patched"
+    bcrypt_sys32 = prefix / "drive_c" / "windows" / "system32" / "bcrypt.dll"
+    bcrypt_wine_sys32 = prefix / "drive_c" / "windows" / "system32" / "bcrypt_wine.dll"
+    if bcrypt_marker.exists() and bcrypt_sys32.exists() and bcrypt_wine_sys32.exists():
+        overrides.append("bcrypt=n,b")
+
     if cfg.extra_winedlloverrides:
         overrides.append(cfg.extra_winedlloverrides.strip())
 

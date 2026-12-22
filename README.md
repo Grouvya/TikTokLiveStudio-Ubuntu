@@ -38,7 +38,7 @@
 - **Working PipeWire Microphones & Speakers (`mmdevapi.dll`):** Automatically installs the Wine 11 `IDeviceTopology`/`IConnector`/`IPart` fix into the isolated prefix (never modifying your Steam Proton files), so TikTok's `MediaSDK_Server.exe` enumerates all PipeWire mics, headsets, and outputs.
 - **Native Wayland Display Capture (`winex11.so` + `/dev/shm`):** Hooks TikTok LIVE Studio's built-in **Add source → Display capture** into Ubuntu's native `org.freedesktop.portal.ScreenCast` share dialog and streams 60 FPS `BGRx` frames through RAM `/dev/shm` — letting you share any monitor or window on Wayland and switch live without restarting TikTok.
 - **Native Ubuntu Desktop Integration:** Ships a GTK 4 + Libadwaita Control Center GUI, GNOME Software AppStream metadata, multi-size PNG + SVG icons, right-click launcher actions, and a trusted Ubuntu Desktop shortcut.
-- **Go LIVE Stability Fix (v1.1.0):** Automatically installs and pins official unmodified **TikTok LIVE Studio v1.40.2** (MD5 verified) and guards against silent auto-upgrade to `>= 1.41.2`, preventing the upstream `metasecml.dll` (`0xC0000005`) crash ~1–2 seconds after clicking **Go LIVE** under Wine/Proton. Toggleable anytime in **Runtime & Settings**.
+- **Go LIVE CNG RC4 Fix (`bcrypt.dll`, v1.2.0):** Includes a clean open-source MIT-licensed Windows CNG RC4 proxy (`packaging/bcrypt_rc4/bcrypt_rc4.c` → `assets/bcrypt_rc4.dll`) that implements `BCRYPT_RC4_ALGORITHM` (`L"RC4"`) while forwarding every other CNG call directly to GE-Proton's unmodified `bcrypt.dll` (`bcrypt_wine.dll`). This fixes the upstream `metasecml.dll` `0xC0000005` crash ~1–2s after clicking **Go LIVE** on **latest TikTok LIVE Studio 1.42.4+** with **no downgrade required**.
 - **Built-In Diagnostics & Crash Debugger:** Live `doctor` system probe + `debug` internal TikTok Electron/MediaSDK log & Windows `.dmp` minidump analyzer.
 
 ---
@@ -49,7 +49,7 @@
 
 1. Download the latest `.deb` from [**Releases**](https://github.com/Grouvya/TikTokLiveStudio-Ubuntu/releases) and install it:
    ```bash
-   sudo apt install ./tiktok-live-studio-ubuntu_1.1.1_all.deb
+   sudo apt install ./tiktok-live-studio-ubuntu_1.2.0_all.deb
    ```
 2. Open **TikTok LIVE Studio (Ubuntu)** from your Ubuntu Applications menu, Desktop icon, or terminal:
    ```bash
@@ -64,7 +64,7 @@
 sudo snap install live-studio-for-tiktok --classic
 
 # Or install the .snap directly from GitHub Releases:
-sudo snap install --classic --dangerous ./live-studio-for-tiktok_1.1.1_amd64.snap
+sudo snap install --classic --dangerous ./live-studio-for-tiktok_1.2.0_amd64.snap
 ```
 
 ### Option 3: Build & Run from Source
@@ -78,7 +78,7 @@ sudo ./scripts/install_ubuntu_deps.sh
 
 # Build & install the .deb package (registers GNOME Software, app menu, and Desktop icon)
 ./scripts/build_deb.sh
-sudo apt install ./dist/tiktok-live-studio-ubuntu_1.1.1_all.deb
+sudo apt install ./dist/tiktok-live-studio-ubuntu_1.2.0_all.deb
 
 # Launch the Control Center GUI
 tiktok-live-studio-ubuntu gui

@@ -20,6 +20,11 @@ from .audio_bridge import (
     setup_audio_mix,
     teardown_audio_mix,
 )
+from .bcrypt_fix import (
+    bcrypt_rc4_status,
+    install_bcrypt_rc4_override,
+    remove_bcrypt_rc4_override,
+)
 from .capture_bridge import (
     CaptureOptions,
     find_virtual_camera_device,
@@ -422,6 +427,17 @@ def cmd_runtime(args: argparse.Namespace, paths: AppPaths, cfg: AppConfig) -> in
         print(f"Installed GE-Proton -> {target}")
         return 0
 
+    if sub == "install-bcrypt":
+        proton = select_proton(paths, cfg)
+        target = install_bcrypt_rc4_override(paths, cfg, proton_path=proton)
+        print(f"Installed Wine CNG RC4 fix (bcrypt.dll) -> {target}")
+        return 0
+
+    if sub == "remove-bcrypt":
+        removed = remove_bcrypt_rc4_override(paths, cfg)
+        print("Restored original Wine bcrypt.dll." if removed else "No bcrypt RC4 fix was active.")
+        return 0
+
     return 1
 
 
@@ -675,6 +691,11 @@ def build_parser() -> argparse.ArgumentParser:
     rt_sub.add_parser("install-umu", help="Install portable umu-launcher zipapp (no sudo required)")
     p_rt_pr = rt_sub.add_parser("install-proton", help="Download and verify GE-Proton from GitHub")
     p_rt_pr.add_argument("--tag", help="Specific GE-Proton tag (defaults to latest)")
+    rt_sub.add_parser(
+        "install-bcrypt",
+        help="Install Wine CNG RC4 bcrypt.dll proxy (fixes Go LIVE metasecml.dll crash on >= 1.41.2)",
+    )
+    rt_sub.add_parser("remove-bcrypt", help="Restore original Wine bcrypt.dll in prefix")
     p_rt.set_defaults(func=cmd_runtime)
 
     # prefix
