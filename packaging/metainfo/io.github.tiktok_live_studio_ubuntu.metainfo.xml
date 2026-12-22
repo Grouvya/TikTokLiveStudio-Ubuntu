@@ -50,6 +50,16 @@
   </screenshots>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.3.0" date="2026-12-22">
+      <description>
+        <p>Fixes the "Codec is not available" encoder error that stopped Go LIVE streams under GE-Proton11.</p>
+        <ul>
+          <li>Adds a clean open-source Media Foundation H.264 encoder MFT (mfh264enc.dll backed by statically linked Cisco OpenH264) replacing GE-Proton11's stub mfh264enc.dll that failed h264_mf with MF_E_TRANSFORM_TYPE_NOT_SET</li>
+          <li>Enables PROTON_NVIDIA_LIBS, PROTON_NVIDIA_NVENC, and PROTON_NVIDIA_NVCUDA alongside NVAPI to unlock native hardware h264_nvenc and hevc_nvenc on NVIDIA GPUs</li>
+          <li>Adds automatic mfh264enc installation on launch, doctor/debug codec diagnostics, GUI Settings toggle, and CLI runtime install-mfh264/remove-mfh264 commands</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-22">
       <description>
         <p>True root-cause fix for the Go LIVE crash on latest TikTok LIVE Studio (&gt;= 1.41.2, including 1.42.4+) with no downgrade required.</p>

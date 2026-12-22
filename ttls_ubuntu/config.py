@@ -149,6 +149,7 @@ class AppConfig:
     umu_run_path: str = ""
     auto_update: bool = True
     auto_install_bcrypt_rc4: bool = True  # Implements Wine CNG RC4 (fixes >=1.41.2 metasecml.dll Go LIVE crash)
+    auto_install_mfh264enc: bool = True  # Implements Windows H.264 MFT via OpenH264 (fixes h264_mf codec error)
     pin_golive_compatible_version: bool = False  # Optional legacy v1.40.2 pin (not needed with bcrypt RC4 fix)
     auto_install_mmdevapi: bool = True
     auto_install_winex11: bool = True

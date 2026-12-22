@@ -25,6 +25,11 @@ from .bcrypt_fix import (
     install_bcrypt_rc4_override,
     remove_bcrypt_rc4_override,
 )
+from .mfh264_fix import (
+    install_mfh264enc_override,
+    mfh264enc_status,
+    remove_mfh264enc_override,
+)
 from .capture_bridge import (
     CaptureOptions,
     find_virtual_camera_device,
@@ -438,6 +443,16 @@ def cmd_runtime(args: argparse.Namespace, paths: AppPaths, cfg: AppConfig) -> in
         print("Restored original Wine bcrypt.dll." if removed else "No bcrypt RC4 fix was active.")
         return 0
 
+    if sub == "install-mfh264":
+        target = install_mfh264enc_override(paths, cfg)
+        print(f"Installed OpenH264 Media Foundation H.264 encoder MFT (mfh264enc.dll) -> {target}")
+        return 0
+
+    if sub == "remove-mfh264":
+        removed = remove_mfh264enc_override(paths, cfg)
+        print("Restored original Wine mfh264enc.dll." if removed else "No mfh264enc fix was active.")
+        return 0
+
     return 1
 
 
@@ -696,6 +711,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Install Wine CNG RC4 bcrypt.dll proxy (fixes Go LIVE metasecml.dll crash on >= 1.41.2)",
     )
     rt_sub.add_parser("remove-bcrypt", help="Restore original Wine bcrypt.dll in prefix")
+    rt_sub.add_parser(
+        "install-mfh264",
+        help="Install OpenH264-backed mfh264enc.dll MFT (fixes h264_mf 'Codec not available' error)",
+    )
+    rt_sub.add_parser("remove-mfh264", help="Restore original Wine mfh264enc.dll in prefix")
     p_rt.set_defaults(func=cmd_runtime)
 
     # prefix

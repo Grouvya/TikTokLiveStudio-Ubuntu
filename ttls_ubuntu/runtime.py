@@ -305,10 +305,13 @@ def build_proton_env(
     else:
         env["PROTON_ENABLE_WAYLAND"] = "1"
 
-    # NVIDIA hardware hints
+    # NVIDIA hardware hints (NVAPI + CUDA + NVENC for hardware H.264/HEVC encoding)
     if cfg.enable_nvapi:
         env.setdefault("PROTON_ENABLE_NVAPI", "1")
         env.setdefault("PROTON_HIDE_NVIDIA_GPU", "0")
+        env.setdefault("PROTON_NVIDIA_LIBS", "1")
+        env.setdefault("PROTON_NVIDIA_NVENC", "1")
+        env.setdefault("PROTON_NVIDIA_NVCUDA", "1")
 
     # Software / Safe GPU fallback: avoid LIBGL_ALWAYS_SOFTWARE=1 (deadlocks NVIDIA under steamrt4);
     # instead signal Electron's Chromium flags via launcher.py and mark env cleanly.
@@ -334,6 +337,11 @@ def build_proton_env(
     bcrypt_wine_sys32 = prefix / "drive_c" / "windows" / "system32" / "bcrypt_wine.dll"
     if bcrypt_marker.exists() and bcrypt_sys32.exists() and bcrypt_wine_sys32.exists():
         overrides.append("bcrypt=n,b")
+
+    mfh264_marker = prefix / ".ttls_mfh264enc_patched"
+    mfh264_sys32 = prefix / "drive_c" / "windows" / "system32" / "mfh264enc.dll"
+    if mfh264_marker.exists() and mfh264_sys32.exists():
+        overrides.append("mfh264enc=n,b")
 
     if cfg.extra_winedlloverrides:
         overrides.append(cfg.extra_winedlloverrides.strip())

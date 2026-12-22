@@ -388,6 +388,7 @@ def run_doctor(paths: AppPaths, cfg: AppConfig) -> SystemReport:
 
     # 6c. Go LIVE Crypto Fix (Wine CNG RC4 bcrypt.dll)
     from .bcrypt_fix import bcrypt_rc4_status
+    from .mfh264_fix import mfh264enc_status
 
     bc_st = bcrypt_rc4_status(paths, cfg)
     if bc_st["active"]:
@@ -405,6 +406,26 @@ def run_doctor(paths: AppPaths, cfg: AppConfig) -> SystemReport:
                 status="warn",
                 summary="Wine CNG RC4 fix not yet applied to prefix (auto-applies on launch; prevents >=1.41.2 Go LIVE crash)",
                 hint="Run `tiktok-live-studio-ubuntu runtime install-bcrypt` or click Launch Studio.",
+            )
+        )
+
+    # 6d. Video Encoder MFT Fix (OpenH264 mfh264enc.dll for h264_mf)
+    mf_st = mfh264enc_status(paths, cfg)
+    if mf_st["active"]:
+        checks.append(
+            CheckResult(
+                name="Video Encoder Fix (mfh264enc / H.264 MFT)",
+                status="ok",
+                summary=f"OpenH264-backed mfh264enc.dll active in prefix ({mf_st['target_path']})",
+            )
+        )
+    else:
+        checks.append(
+            CheckResult(
+                name="Video Encoder Fix (mfh264enc / H.264 MFT)",
+                status="warn",
+                summary="OpenH264 mfh264enc.dll not yet applied to prefix (auto-applies on launch; fixes 'Codec not available' error)",
+                hint="Run `tiktok-live-studio-ubuntu runtime install-mfh264` or click Launch Studio.",
             )
         )
 

@@ -645,6 +645,17 @@ def launch_gui(argv: list[str] | None = None) -> int:
             self.sw_auto_bcrypt.connect("notify::active", self._on_cfg_toggle("auto_install_bcrypt_rc4"))
             cfg_group.add(self.sw_auto_bcrypt)
 
+            self.sw_auto_mfh264 = Adw.SwitchRow(
+                title="Auto-Install H.264 Encoder MFT Fix (mfh264enc.dll)",
+                subtitle=(
+                    "Replaces GE-Proton11's stub Media Foundation H.264 encoder with OpenH264 — "
+                    "fixes 'Codec not available' errors that stop the stream on Go LIVE"
+                ),
+            )
+            self.sw_auto_mfh264.set_active(self.cfg.auto_install_mfh264enc)
+            self.sw_auto_mfh264.connect("notify::active", self._on_cfg_toggle("auto_install_mfh264enc"))
+            cfg_group.add(self.sw_auto_mfh264)
+
             self.sw_pin_golive = Adw.SwitchRow(
                 title=f"Pin Legacy Build (v{GOLIVE_COMPAT_VERSION})",
                 subtitle=(
@@ -688,8 +699,8 @@ def launch_gui(argv: list[str] | None = None) -> int:
             cfg_group.add(self.sw_auto_standby)
 
             self.sw_nvapi = Adw.SwitchRow(
-                title="Enable NVIDIA NVAPI",
-                subtitle="Exposes NVIDIA GPU capabilities inside Proton (recommended for RTX GPUs)",
+                title="Enable NVIDIA NVAPI & NVENC",
+                subtitle="Exposes NVIDIA NVAPI, CUDA, and NVENC hardware encoding inside Proton (recommended for RTX GPUs)",
             )
             self.sw_nvapi.set_active(self.cfg.enable_nvapi)
             self.sw_nvapi.connect("notify::active", self._on_cfg_toggle("enable_nvapi"))

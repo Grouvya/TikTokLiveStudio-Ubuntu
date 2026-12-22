@@ -15,6 +15,7 @@ from .audio_bridge import (
     teardown_audio_mix,
 )
 from .bcrypt_fix import bcrypt_rc4_status, install_bcrypt_rc4_override
+from .mfh264_fix import install_mfh264enc_override, mfh264enc_status
 from .capture_bridge import (
     CaptureOptions,
     check_v4l2_capture_ready,
@@ -223,6 +224,14 @@ def start_studio_process(
         except Exception as exc:
             print(f"[crypto] Warning: could not sync bcrypt.dll RC4 fix ({exc}); Go LIVE may crash on >= 1.41.2.")
 
+    # Auto-install OpenH264-backed mfh264enc.dll (fixes h264_mf MF_E_TRANSFORM_TYPE_NOT_SET codec error on Go LIVE)
+    if cfg.auto_install_mfh264enc:
+        try:
+            mf_target = install_mfh264enc_override(paths, cfg)
+            print(f"[codec] Synced Media Foundation H.264 encoder MFT (mfh264enc.dll) -> {mf_target}")
+        except Exception as exc:
+            print(f"[codec] Warning: could not sync mfh264enc.dll fix ({exc}); clip/highlight recording may trigger codec error.")
+
     env = build_proton_env(
         paths,
         cfg,
@@ -367,6 +376,7 @@ def inspect_app_debug_summary(paths: AppPaths, cfg: AppConfig) -> dict[str, obje
     audio_devices_empty = False
     wasapi_prop_error = False
     shared_texture_resize_error = False
+    h264_mf_codec_error = False
     latest_main_mtime = 0.0
 
     if roaming_logs.is_dir():
@@ -410,6 +420,11 @@ def inspect_app_debug_summary(paths: AppPaths, cfg: AppConfig) -> dict[str, obje
             stext = sdk_logs[0].read_text(encoding="utf-8", errors="replace")
             if "wasapi_device_info.cc" in stext and "IPropertyStore::GetValue failed" in stext:
                 wasapi_prop_error = True
+            if "MF_E_TRANSFORM_TYPE_NOT_SET" in stext or "avcodec_send_frame(video) failed" in stext:
+                h264_mf_codec_error = True
+        if main_logs and not h264_mf_codec_error:
+            if "avcodec_send_frame(video) failed" in text or "STOP_CODE_ERROR" in text:
+                h264_mf_codec_error = True
 
     mm_marker = prefix / ".ttls_mmdevapi_patched"
     mm_installed_after_last_run = (
@@ -588,6 +603,49 @@ def inspect_app_debug_summary(paths: AppPaths, cfg: AppConfig) -> dict[str, obje
                     "or Go LIVE will crash ~1-2s after starting."
                 ),
                 "fix": "Run `tiktok-live-studio-ubuntu runtime install-bcrypt` or launch via v1.2.0+.",
+            }
+        )
+
+    mf_st = mfh264enc_status(paths, cfg)
+    mf_marker = prefix / ".ttls_mfh264enc_patched"
+    mf_newer = (
+        mf_st["active"]
+        and mf_marker.exists()
+        and latest_main_mtime > 0
+        and mf_marker.stat().st_mtime > latest_main_mtime
+    )
+    if mf_st["active"] and (mf_newer or not h264_mf_codec_error):
+        findings.append(
+            {
+                "severity": "ok",
+                "area": "Video Encoder MFT Fix (mfh264enc / h264_mf)",
+                "detail": (
+                    "OpenH264-backed mfh264enc.dll was installed after the previous codec error. Relaunch TikTok to apply."
+                    if (mf_newer and h264_mf_codec_error)
+                    else f"OpenH264-backed mfh264enc.dll active ({mf_st['target_path']}); NVENC/CUDA enabled when NVAPI is on."
+                ),
+                "fix": "Relaunch TikTok LIVE Studio." if (mf_newer and h264_mf_codec_error) else "",
+            }
+        )
+    elif h264_mf_codec_error:
+        findings.append(
+            {
+                "severity": "fail",
+                "area": "Video Encoder Error (h264_mf / MF_E_TRANSFORM_TYPE_NOT_SET)",
+                "detail": (
+                    "TikTok MediaSDK logged h264_mf / avcodec_send_frame(video) failure because GE-Proton11's "
+                    "built-in mfh264enc.dll is a stub, triggering 'Codec not available' and stopping the stream."
+                ),
+                "fix": "Run `tiktok-live-studio-ubuntu runtime install-mfh264` (or launch via v1.3.0+) to install OpenH264 mfh264enc.dll.",
+            }
+        )
+    else:
+        findings.append(
+            {
+                "severity": "warn",
+                "area": "Video Encoder MFT Fix (mfh264enc / h264_mf)",
+                "detail": "OpenH264-backed mfh264enc.dll not yet applied to prefix (auto-applies on launch).",
+                "fix": "Run `tiktok-live-studio-ubuntu runtime install-mfh264` or click Launch Studio.",
             }
         )
 

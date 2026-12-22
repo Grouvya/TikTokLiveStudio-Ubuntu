@@ -10,6 +10,7 @@ from typing import Any
 from . import __app_name__
 from .audio_bridge import download_and_install_mmdevapi, sync_mmdevapi_override
 from .bcrypt_fix import install_bcrypt_rc4_override
+from .mfh264_fix import install_mfh264enc_override
 from .capture_bridge import find_virtual_camera_device
 from .config import GOLIVE_COMPAT_VERSION, WINEX11_MATCHED_PROTON_TAG, AppConfig, AppPaths, save_config
 from .display_capture_shm import (
@@ -220,10 +221,19 @@ def run_full_auto_setup(
     if cfg.auto_install_bcrypt_rc4 and proton:
         try:
             bc_target = install_bcrypt_rc4_override(paths, cfg, proton_path=proton)
-            print(f"[7/7] Installed Wine CNG RC4 fix (bcrypt.dll) -> {bc_target}")
+            print(f"[7/8] Installed Wine CNG RC4 fix (bcrypt.dll) -> {bc_target}")
             summary["bcrypt_rc4"] = str(bc_target)
         except Exception as exc:
-            print(f"[7/7] Warning: could not install bcrypt.dll RC4 fix ({exc}).")
+            print(f"[7/8] Warning: could not install bcrypt.dll RC4 fix ({exc}).")
+
+    # 8. Install OpenH264-backed mfh264enc.dll fix (prevents h264_mf 'Codec not available' error on Go LIVE)
+    if cfg.auto_install_mfh264enc:
+        try:
+            mf_target = install_mfh264enc_override(paths, cfg)
+            print(f"[8/8] Installed Media Foundation H.264 encoder MFT (mfh264enc.dll) -> {mf_target}")
+            summary["mfh264enc"] = str(mf_target)
+        except Exception as exc:
+            print(f"[8/8] Warning: could not install mfh264enc.dll fix ({exc}).")
 
     save_config(paths, cfg)
     return summary

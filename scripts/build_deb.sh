@@ -89,8 +89,12 @@ except Exception as exc:
 PYEOF
 install -m 0644 "$ROOT_DIR/assets/bcrypt_rc4.dll" \
     "$STAGE_DIR/usr/share/$PKG_NAME/assets/bcrypt_rc4.dll"
+install -m 0644 "$ROOT_DIR/assets/mfh264enc.dll" \
+    "$STAGE_DIR/usr/share/$PKG_NAME/assets/mfh264enc.dll"
 install -m 0755 "$ROOT_DIR/scripts/build_bcrypt_rc4.sh" \
     "$STAGE_DIR/usr/share/$PKG_NAME/scripts/build_bcrypt_rc4.sh"
+install -m 0755 "$ROOT_DIR/scripts/build_mfh264enc.sh" \
+    "$STAGE_DIR/usr/share/$PKG_NAME/scripts/build_mfh264enc.sh"
 install -m 0755 "$ROOT_DIR/scripts/install_ubuntu_deps.sh" \
     "$STAGE_DIR/usr/share/$PKG_NAME/scripts/install_ubuntu_deps.sh"
 install -m 0755 "$ROOT_DIR/scripts/build_mmdevapi.sh" \

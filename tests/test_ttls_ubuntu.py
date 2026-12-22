@@ -57,7 +57,14 @@ from ttls_ubuntu.installer import (
     parse_version,
     release_golive_version_pin,
 )
-from ttls_ubuntu.launcher import parse_minidump_fault
+from ttls_ubuntu.launcher import inspect_app_debug_summary, parse_minidump_fault
+from ttls_ubuntu.mfh264_fix import (
+    find_bundled_mfh264enc_dll,
+    install_mfh264enc_override,
+    mfh264enc_status,
+    remove_mfh264enc_override,
+    validate_mfh264enc_dll,
+)
 from ttls_ubuntu.runtime import (
     build_proton_env,
     discover_proton_installations,
@@ -293,6 +300,8 @@ class TestBridgesAndProbe(unittest.TestCase):
             ["runtime", "status"],
             ["runtime", "install-bcrypt"],
             ["runtime", "remove-bcrypt"],
+            ["runtime", "install-mfh264"],
+            ["runtime", "remove-mfh264"],
             ["prefix", "status"],
             ["config", "show"],
         ):
@@ -504,6 +513,76 @@ class TestBridgesAndProbe(unittest.TestCase):
             self.assertTrue((sys32 / "bcrypt.dll").is_symlink())
             self.assertEqual(os.readlink(sys32 / "bcrypt.dll"), str(proton_bcrypt))
             self.assertFalse((sys32 / "bcrypt_wine.dll").exists())
+
+    def test_mfh264enc_lifecycle_nvenc_env_and_debug_detection(self) -> None:
+        bundled = find_bundled_mfh264enc_dll()
+        self.assertIsNotNone(bundled)
+        assert bundled is not None
+        validate_mfh264enc_dll(bundled)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "HOME": tmp,
+                "XDG_CONFIG_HOME": f"{tmp}/cfg",
+                "XDG_DATA_HOME": f"{tmp}/data",
+                "XDG_CACHE_HOME": f"{tmp}/cache",
+                "XDG_RUNTIME_DIR": f"{tmp}/run",
+            }
+            paths = AppPaths.resolve(env)
+            paths.ensure_dirs()
+            cfg = AppConfig()
+            prefix = cfg.effective_prefix(paths)
+
+            proton_dir = Path(tmp) / "GE-Proton11-11-x86_64"
+            proton_mf = proton_dir / "files" / "lib" / "wine" / "x86_64-windows" / "mfh264enc.dll"
+            proton_mf.parent.mkdir(parents=True)
+            proton_mf.write_bytes(b"ORIG_WINE_MFH264ENC")
+            proton_mf.chmod(0o444)
+
+            sys32 = prefix / "drive_c" / "windows" / "system32"
+            sys32.mkdir(parents=True)
+            (sys32 / "mfh264enc.dll").symlink_to(proton_mf)
+            user_reg = prefix / "user.reg"
+            user_reg.write_text(
+                'WINE REGISTRY Version 2\n\n[Software\\\\Wine\\\\DllOverrides]\n"bcrypt"="native,builtin"\n',
+                encoding="utf-8",
+            )
+
+            # Simulate TikTok MediaSDK log containing the exact h264_mf codec failure
+            roaming_logs = (
+                prefix / "drive_c" / "users" / "steamuser" / "AppData" / "Roaming" / "TikTok LIVE Studio" / "logs"
+            )
+            roaming_logs.mkdir(parents=True)
+            (roaming_logs / "1.42.4-2026-12-22_23_02_03-server_sdkv2.txt").write_text(
+                "av_log [h264_mf @ 0x1] failed processing input: MF_E_TRANSFORM_TYPE_NOT_SET\n",
+                encoding="utf-8",
+            )
+            dbg_before = inspect_app_debug_summary(paths, cfg)
+            self.assertTrue(
+                any(
+                    f["severity"] == "fail" and "h264_mf" in f["area"]
+                    for f in dbg_before["findings"]  # type: ignore[index]
+                )
+            )
+
+            installed = install_mfh264enc_override(paths, cfg)
+            self.assertEqual(installed, sys32 / "mfh264enc.dll")
+            self.assertEqual(proton_mf.read_bytes(), b"ORIG_WINE_MFH264ENC")
+            self.assertFalse((sys32 / "mfh264enc.dll").is_symlink())
+            self.assertTrue(mfh264enc_status(paths, cfg)["active"])
+            self.assertIn('"mfh264enc"="native,builtin"', user_reg.read_text(encoding="utf-8"))
+
+            built_env = build_proton_env(paths, cfg, proton_dir, base_env={"PATH": "/usr/bin"})
+            self.assertIn("mfh264enc=n,b", built_env["WINEDLLOVERRIDES"])
+            self.assertEqual(built_env["PROTON_NVIDIA_LIBS"], "1")
+            self.assertEqual(built_env["PROTON_NVIDIA_NVENC"], "1")
+            self.assertEqual(built_env["PROTON_NVIDIA_NVCUDA"], "1")
+
+            self.assertTrue(remove_mfh264enc_override(paths, cfg))
+            self.assertFalse(mfh264enc_status(paths, cfg)["active"])
+            self.assertTrue((sys32 / "mfh264enc.dll").is_symlink())
+            self.assertEqual(os.readlink(sys32 / "mfh264enc.dll"), str(proton_mf))
+            self.assertNotIn('"mfh264enc"', user_reg.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
