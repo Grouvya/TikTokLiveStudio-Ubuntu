@@ -1,0 +1,74 @@
+name: live-studio-for-tiktok
+base: core24
+version: '1.0.0'
+title: LIVE Studio for TikTok (Ubuntu)
+summary: Run TikTok LIVE Studio on Ubuntu with PipeWire audio & Wayland Display Capture
+description: |
+  An unofficial Ubuntu 24.04 & 26.04 LTS compatibility layer and native GTK 4 +
+  Libadwaita Control Center for running TikTok LIVE Studio on Linux.
+
+  Features:
+  - 1-click self-configuring setup: automatically downloads and configures
+    umu-launcher, ABI-matched GE-Proton11-11 (SHA-512 verified), patched
+    mmdevapi.dll, patched winex11.so, and TikTok LIVE Studio's official Windows
+    installer (silent install bypassing the black-screen installer GUI)
+  - Working PipeWire microphones & audio outputs via Wine 11 IDeviceTopology
+    mmdevapi.dll override plus optional PipeWire virtual audio mix bus
+  - Native Wayland Display Capture hooking TikTok LIVE Studio's built-in
+    "Add source -> Display capture" through Ubuntu's ScreenCast Portal and
+    lock-free 60 FPS /dev/shm frame sharing
+  - Built-in system diagnostics (doctor) and internal TikTok Electron/MediaSDK
+    log debugger (debug)
+  - Native GNOME Desktop shortcut & launcher integration
+
+  Note: Not affiliated with TikTok or ByteDance. No TikTok binaries are
+  redistributed; the official installer is downloaded directly from TikTok's
+  servers with MD5 verification.
+
+license: MIT
+source-code: https://github.com/Grouvya/TikTokLiveStudio-Ubuntu
+website: https://github.com/Grouvya/TikTokLiveStudio-Ubuntu
+issues: https://github.com/Grouvya/TikTokLiveStudio-Ubuntu/issues
+contact: https://github.com/Grouvya/TikTokLiveStudio-Ubuntu/issues
+donation: https://revolut.me/grouvya
+icon: snap/gui/live-studio-for-tiktok.png
+
+grade: stable
+confinement: classic
+
+platforms:
+  amd64:
+
+apps:
+  live-studio-for-tiktok:
+    command: bin/live-studio-for-tiktok
+    desktop: usr/share/applications/live-studio-for-tiktok.desktop
+
+parts:
+  live-studio-for-tiktok:
+    plugin: nil
+    source: .
+    override-build: |
+      APP_ROOT="$CRAFT_PART_INSTALL/lib/live-studio-for-tiktok"
+      mkdir -p "$APP_ROOT" "$CRAFT_PART_INSTALL/bin" \
+               "$CRAFT_PART_INSTALL/usr/share/applications" \
+               "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps" \
+               "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/scalable/apps"
+
+      cp -r ttls_ubuntu assets scripts packaging "$APP_ROOT/"
+      find "$APP_ROOT" -type d -name "__pycache__" -exec rm -rf {} +
+
+      install -Dm644 snap/gui/live-studio-for-tiktok.desktop \
+        "$CRAFT_PART_INSTALL/usr/share/applications/live-studio-for-tiktok.desktop"
+      install -Dm644 snap/gui/live-studio-for-tiktok.png \
+        "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/512x512/apps/tiktok-live-studio-ubuntu.png"
+      install -Dm644 assets/tiktok-live-studio-ubuntu.svg \
+        "$CRAFT_PART_INSTALL/usr/share/icons/hicolor/scalable/apps/tiktok-live-studio-ubuntu.svg"
+
+      cat <<'EOF' > "$CRAFT_PART_INSTALL/bin/live-studio-for-tiktok"
+      #!/usr/bin/env bash
+      set -euo pipefail
+      export PYTHONPATH="$SNAP/lib/live-studio-for-tiktok${PYTHONPATH:+:$PYTHONPATH}"
+      exec /usr/bin/python3 -m ttls_ubuntu.cli "$@"
+      EOF
+      chmod 0755 "$CRAFT_PART_INSTALL/bin/live-studio-for-tiktok"

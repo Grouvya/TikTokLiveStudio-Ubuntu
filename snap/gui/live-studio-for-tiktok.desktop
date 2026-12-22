@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=LIVE Studio for TikTok (Ubuntu)
+GenericName=Live Streaming Studio Configurator
+Comment=Configure and run TikTok LIVE Studio on Ubuntu via GE-Proton, PipeWire audio, and native Wayland Display Capture
+Exec=live-studio-for-tiktok gui
+Icon=${SNAP}/meta/gui/live-studio-for-tiktok.png
+Terminal=false
+Categories=AudioVideo;Video;Recorder;
+Keywords=tiktok;live;studio;streaming;broadcast;proton;wayland;
+StartupNotify=true
+StartupWMClass=io.github.tiktok_live_studio_ubuntu

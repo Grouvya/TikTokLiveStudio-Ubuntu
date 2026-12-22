@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/UI-GTK%204%20%2B%20Libadwaita-4A86CF?logo=gnome&logoColor=white" alt="GTK 4 + Libadwaita" />
   <img src="https://img.shields.io/badge/Runtime-GE--Proton%20%2B%20umu-1E1E2E" alt="GE-Proton + umu" />
   <img src="https://img.shields.io/badge/License-MIT-2ec27e" alt="MIT License" />
+  <a href="https://snapcraft.io/live-studio-for-tiktok"><img src="https://img.shields.io/badge/Snap%20Store-live--studio--for--tiktok-82BEA0?logo=snapcraft&logoColor=white" alt="Snap Store" /></a>
 </p>
 
 > **Disclaimer:** Unofficial open-source compatibility layer. Not affiliated with TikTok or ByteDance. No TikTok binaries are bundled or redistributed; the app downloads the official Windows installer directly from TikTok's CDN and verifies its MD5 checksum.
@@ -55,7 +56,17 @@
    ```
 3. Click **Auto-Setup Everything** (or click **Launch Studio** directly — missing runtimes, DLLs, and the official app are downloaded and configured automatically).
 
-### Option 2: Build & Run from Source
+### Option 2: Install via Snap (`live-studio-for-tiktok`)
+
+```bash
+# Once classic confinement is approved on Snap Store:
+sudo snap install live-studio-for-tiktok --classic
+
+# Or install the .snap directly from GitHub Releases:
+sudo snap install --classic --dangerous ./live-studio-for-tiktok_1.0.0_amd64.snap
+```
+
+### Option 3: Build & Run from Source
 
 ```bash
 git clone https://github.com/Grouvya/TikTokLiveStudio-Ubuntu.git

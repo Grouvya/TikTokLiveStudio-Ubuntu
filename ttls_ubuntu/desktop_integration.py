@@ -45,6 +45,8 @@ def _resolve_icon_value() -> str:
 
 
 def _resolve_exec_command() -> str:
+    if os.environ.get("SNAP_NAME") == "live-studio-for-tiktok" or shutil.which("live-studio-for-tiktok"):
+        return "live-studio-for-tiktok gui"
     if shutil.which("tiktok-live-studio-ubuntu"):
         return "tiktok-live-studio-ubuntu gui"
     pkg_parent = Path(__file__).resolve().parent.parent

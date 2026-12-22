@@ -5,6 +5,7 @@ build/
 *.egg-info/
 .pytest_cache/
 *.deb
+*.snap
 *.cache
 *.log
 mmdevapi.dll
